@@ -459,7 +459,7 @@ class SuricataRuleParserTest {
     @Test
     void content_after_an_unknown_buffer_keyword_is_not_mistaken_for_raw_payload() {
         assertUnsupported("http.stat_code; content:\"200\"; sid:1;", "http.stat_code");
-        assertUnsupported("http.accept; content:\"a\"; sid:1;", "http.accept");
+        assertUnsupported("http.header.raw; content:\"a\"; sid:1;", "http.header.raw");
         assertUnsupported("some.future.buffer; content:\"a\"; sid:1;", "some.future.buffer");
     }
 
@@ -469,8 +469,8 @@ class SuricataRuleParserTest {
     void every_unsupported_keyword_is_named_in_the_reason() {
         for (String keyword : List.of("flowbits:set,x", "xbits:set,x,track ip_src", "threshold:type limit, track by_src, count 1, seconds 60",
                 "detection_filter:track by_src, count 5, seconds 1", "byte_test:4,>,1,0", "byte_jump:2,0", "byte_extract:1,0,v",
-                "isdataat:10", "dsize:>10", "lua:x.lua", "http.accept",
-                "http.referer", "tag:session,5,packets", "app-layer-protocol:http", "noalert", "rawbytes")) {
+                "isdataat:10", "dsize:>10", "lua:x.lua", "http.header.raw",
+                "http.request_header", "tag:session,5,packets", "app-layer-protocol:http", "noalert", "rawbytes")) {
             String name = keyword.split("[:;]")[0];
             assertUnsupported(keyword + "; http.uri; content:\"a\"; sid:1;", "uses keyword '" + name + "', which Aegis does not support");
         }

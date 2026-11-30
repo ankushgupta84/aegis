@@ -33,7 +33,11 @@ public enum RuleBuffer {
     /** {@code http.host}: the Host header, lowercased, without the port. */
     HTTP_HOST("http.host", "http_host"),
 
-    /** {@code http.user_agent}: the User-Agent header value. */
+    /**
+     * {@code http.user_agent}: the User-Agent header value. This and the other single-header
+     * buffers join repeated headers with {@code ", "}, as libhtp does for Suricata, so a second
+     * copy of a header cannot hide from rules behind a harmless first one.
+     */
     HTTP_USER_AGENT("http.user_agent", "http_user_agent"),
 
     /** {@code http.cookie}: the Cookie header value. */
@@ -41,6 +45,34 @@ public enum RuleBuffer {
 
     /** {@code http.content_type}: the Content-Type header value. */
     HTTP_CONTENT_TYPE("http.content_type", "http_content_type"),
+
+    /** {@code http.content_len}: the Content-Length header value, as sent. */
+    HTTP_CONTENT_LEN("http.content_len", null),
+
+    /** {@code http.accept}: the Accept header value. */
+    HTTP_ACCEPT("http.accept", null),
+
+    /** {@code http.accept_enc}: the Accept-Encoding header value. */
+    HTTP_ACCEPT_ENC("http.accept_enc", null),
+
+    /** {@code http.accept_lang}: the Accept-Language header value. */
+    HTTP_ACCEPT_LANG("http.accept_lang", null),
+
+    /** {@code http.connection}: the Connection header value. */
+    HTTP_CONNECTION("http.connection", null),
+
+    /** {@code http.referer}: the Referer header value. */
+    HTTP_REFERER("http.referer", null),
+
+    /** {@code http.protocol}: the protocol version from the request line, such as {@code HTTP/1.1}. */
+    HTTP_PROTOCOL("http.protocol", null),
+
+    /**
+     * {@code http.start}: the request line and the headers, each line ending in {@code \r\n},
+     * then an empty line: {@code GET / HTTP/1.1\r\nHost: a\r\n\r\n}. The headers are rebuilt
+     * as {@code Name: value}, as in {@code http.header}, not copied byte for byte.
+     */
+    HTTP_START("http.start", null),
 
     /** {@code http.request_body}: the body, up to the scan limit. */
     HTTP_REQUEST_BODY("http.request_body", "http_client_body"),

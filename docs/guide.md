@@ -743,7 +743,7 @@ Unsupported reasons the code produces:
 - A `bsize` or `urilen` value outside Suricata's integer syntax, or one that always or never holds; `bsize` with no sticky buffer, or on `http.request_body`.
 - No `content`, `pcre`, `bsize` or `urilen` at all.
 
-The Rule engine section of `docs/lld-in-progress.md` records a measurement on ET Open for Suricata 7 (51,814 rules, November 2026): 17,291 active, 29,092 not applicable, 5,431 unsupported.
+The Rule engine section of `docs/lld-in-progress.md` records a measurement on ET Open for Suricata 7 (51,814 rules, November 2026): 17,772 active, 29,092 not applicable, 4,950 unsupported.
 
 ### Supported keywords
 
@@ -774,8 +774,16 @@ Only keywords named here are supported. Every other keyword makes the rule unsup
 | `http.user_agent` | `http_user_agent` | User-Agent value |
 | `http.cookie` | `http_cookie` | Cookie value |
 | `http.content_type` | `http_content_type` | Content-Type value |
+| `http.content_len` | none | Content-Length value, as sent |
+| `http.accept`, `http.accept_enc`, `http.accept_lang` | none | Accept, Accept-Encoding, Accept-Language values |
+| `http.connection` | none | Connection value |
+| `http.referer` | none | Referer value |
+| `http.protocol` | none | Version from the request line, such as `HTTP/1.1` |
+| `http.start` | none | Request line and headers, each line ending in `\r\n`, then an empty line; headers rebuilt as `Name: value` |
 | `http.request_body` | `http_client_body` | Body up to the scan limit |
 | `http.request_line` | none | Method, raw target and version as sent |
+
+A buffer that holds one header's value holds every copy of that header, joined with `, ` in the order sent, as libhtp joins them for Suricata. A rule therefore sees `User-Agent: Mozilla` followed by `User-Agent: sqlmap` as `Mozilla, sqlmap`; a harmless first copy cannot hide a second. `http.cookie` joins with `; ` instead. Header names match without regard to case.
 
 A legacy modifier binds to the one content it follows and overrides the sticky buffer for that content. Transforms do not apply to it.
 
@@ -825,7 +833,7 @@ Numbers are decimal; spaces may surround each part. The grammar is Suricata 7's 
 
 **flow.** The settings `to_server`, `from_client`, `established`, `stateless`, `only_stream` and `no_stream` are accepted and have no effect. `to_client` and `from_server` make the rule unsupported (responses); any other setting also does.
 
-**Named as unsupported.** The code and its tests name these as rejected keywords: `flowbits`, `xbits`, `threshold`, `detection_filter`, `byte_test`, `byte_jump`, `byte_extract`, `isdataat`, `dsize`, `lua`, `http.accept`, `http.referer`, `tag`, `app-layer-protocol`, `noalert`, `rawbytes`. Response buffers are rejected as response inspection: `http.stat_code`, `http.stat_msg`, `http.response_body`, `http.response_line`, `http.server`, `http.location`, `file.data`, `file_data`, and the modifiers `http_stat_code`, `http_stat_msg`, `http_server_body`. Every other unlisted keyword is rejected the same way.
+**Named as unsupported.** The code and its tests name these as rejected keywords: `flowbits`, `xbits`, `threshold`, `detection_filter`, `byte_test`, `byte_jump`, `byte_extract`, `isdataat`, `dsize`, `lua`, `http.header.raw`, `http.request_header`, `tag`, `app-layer-protocol`, `noalert`, `rawbytes`. Response buffers are rejected as response inspection: `http.stat_code`, `http.stat_msg`, `http.response_body`, `http.response_line`, `http.server`, `http.location`, `file.data`, `file_data`, and the modifiers `http_stat_code`, `http_stat_msg`, `http_server_body`. Every other unlisted keyword is rejected the same way.
 
 ### Writing your own rule
 

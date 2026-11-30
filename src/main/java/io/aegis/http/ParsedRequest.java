@@ -161,13 +161,26 @@ public final class ParsedRequest implements RequestBuffers {
             case HTTP_HEADER -> headerLines();
             case HTTP_HEADER_NAMES -> headerNames();
             case HTTP_HOST -> host();
-            case HTTP_USER_AGENT -> header("User-Agent").orElse("");
+            case HTTP_USER_AGENT -> joined("User-Agent");
             // Joined, so splitting a cookie across two headers cannot hide it from a rule.
             case HTTP_COOKIE -> String.join("; ", headers("Cookie"));
-            case HTTP_CONTENT_TYPE -> header("Content-Type").orElse("");
+            case HTTP_CONTENT_TYPE -> joined("Content-Type");
+            case HTTP_CONTENT_LEN -> joined("Content-Length");
+            case HTTP_ACCEPT -> joined("Accept");
+            case HTTP_ACCEPT_ENC -> joined("Accept-Encoding");
+            case HTTP_ACCEPT_LANG -> joined("Accept-Language");
+            case HTTP_CONNECTION -> joined("Connection");
+            case HTTP_REFERER -> joined("Referer");
+            case HTTP_PROTOCOL -> httpVersion;
+            case HTTP_START -> method + ' ' + rawTarget + ' ' + httpVersion + "\r\n" + headerLines() + "\r\n";
             case HTTP_REQUEST_BODY -> new String(scannedBody, StandardCharsets.ISO_8859_1);
             case HTTP_REQUEST_LINE -> method + ' ' + rawTarget + ' ' + httpVersion;
         };
+    }
+
+    /** Every value of a header joined with {@code ", "}, as libhtp joins repeated headers. */
+    private String joined(String name) {
+        return String.join(", ", headers(name));
     }
 
     private String headerNames() {

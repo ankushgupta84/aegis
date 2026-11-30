@@ -100,7 +100,7 @@ Product tenets (`product.md` §4) drive these design tenets:
 - *Thread safety:* one DFA serves every thread. Building a transition copies the table under a lock and publishes the copy, so the scan itself never locks.
 - *Rejected:* a full ahead-of-time DFA (exponential in the worst case); a native engine such as Hyperscan (a native dependency, as for the prefilter).
 
-**Supported keywords (Suricata 7 syntax).** `content` with `nocase`, `offset`, `depth`, `distance`, `within`, `startswith`, `endswith`, `fast_pattern`; `pcre`; `bsize` and `urilen`; the HTTP request sticky buffers (including `http.header_names`) and their legacy modifiers; the four transforms above; `flow` toward the server; and the descriptive keywords (`msg`, `sid`, `rev`, `classtype`, `priority`, `reference`, `metadata`). Support is an allow-list: any other keyword makes the rule unsupported.
+**Supported keywords (Suricata 7 syntax).** `content` with `nocase`, `offset`, `depth`, `distance`, `within`, `startswith`, `endswith`, `fast_pattern`; `pcre`; `bsize` and `urilen`; the HTTP request sticky buffers (including `http.header_names`, `http.start`, and the single-header buffers, which join repeated headers as libhtp does) and their legacy modifiers; the four transforms above; `flow` toward the server; and the descriptive keywords (`msg`, `sid`, `rev`, `classtype`, `priority`, `reference`, `metadata`). Support is an allow-list: any other keyword makes the rule unsupported.
 
 **Not inspected yet: responses.** Rules that match server-to-client traffic or response buffers are classified unsupported. *Why:* response inspection means buffering responses, a separate latency and memory decision.
 

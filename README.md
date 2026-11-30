@@ -79,7 +79,7 @@ Each imported rule is classified, and the counts are logged at startup:
 | not applicable | Written for traffic Aegis never sees (DNS, raw TCP, ...) |
 | unsupported | Uses a keyword Aegis does not implement; skipped whole, never partly applied |
 
-Of ET Open's 51,814 rules, 17,291 are active today. The breakdown and the keywords worth adding next are in [`docs/lld-in-progress.md`](docs/lld-in-progress.md).
+Of ET Open's 51,814 rules, 17,772 are active today. The breakdown and the keywords worth adding next are in [`docs/lld-in-progress.md`](docs/lld-in-progress.md).
 
 **Caveats.** Matching follows Suricata's semantics but has not been verified against Suricata itself with a replayed traffic corpus. Regular expressions run on linear-time engines (a lazy DFA, then RE2/J), so a `pcre` that needs lookaround or backreferences makes its rule unsupported. A `pcre` takes its first match only.
 

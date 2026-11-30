@@ -91,7 +91,8 @@ class ParsedRequestTest {
         ParsedRequest r = request("/", List.of());
         for (RuleBuffer buffer : List.of(RuleBuffer.HTTP_HOST, RuleBuffer.HTTP_USER_AGENT,
                 RuleBuffer.HTTP_COOKIE, RuleBuffer.HTTP_CONTENT_TYPE, RuleBuffer.HTTP_REQUEST_BODY,
-                RuleBuffer.HTTP_HEADER)) {
+                RuleBuffer.HTTP_HEADER, RuleBuffer.HTTP_CONTENT_LEN, RuleBuffer.HTTP_ACCEPT, RuleBuffer.HTTP_ACCEPT_ENC,
+                RuleBuffer.HTTP_ACCEPT_LANG, RuleBuffer.HTTP_CONNECTION, RuleBuffer.HTTP_REFERER)) {
             assertThat(r.get(buffer)).as(buffer.name()).isEmpty();
         }
         assertThat(r.host()).isEmpty();
@@ -104,6 +105,35 @@ class ParsedRequestTest {
         assertThat(r.get(RuleBuffer.HTTP_USER_AGENT)).isEqualTo("ua");
         assertThat(r.get(RuleBuffer.HTTP_CONTENT_TYPE)).isEqualTo("text/plain");
         assertThat(r.get(RuleBuffer.HTTP_COOKIE)).isEqualTo("a=1; b=2");
+    }
+
+    @Test
+    void aRepeatedHeaderCannotHideBehindAHarmlessFirstCopy() {
+        ParsedRequest r = request("/", List.of(h("User-Agent", "Mozilla/5.0"), h("Accept", "*/*"),
+                h("user-agent", "sqlmap/1.7"), h("Content-Type", "text/plain"), h("Content-Type", "x/evil")));
+        assertThat(r.get(RuleBuffer.HTTP_USER_AGENT)).isEqualTo("Mozilla/5.0, sqlmap/1.7");
+        assertThat(r.get(RuleBuffer.HTTP_CONTENT_TYPE)).isEqualTo("text/plain, x/evil");
+        assertThat(r.get(RuleBuffer.HTTP_ACCEPT)).isEqualTo("*/*");
+    }
+
+    @Test
+    void singleHeaderBuffersReadTheirHeaderCaseInsensitively() {
+        ParsedRequest r = request("/", List.of(h("content-length", "0"), h("ACCEPT", "a"),
+                h("Accept-Encoding", "gzip"), h("Accept-Language", "de"), h("Connection", "close"),
+                h("Referer", "http://r/")));
+        assertThat(r.get(RuleBuffer.HTTP_CONTENT_LEN)).isEqualTo("0");
+        assertThat(r.get(RuleBuffer.HTTP_ACCEPT)).isEqualTo("a");
+        assertThat(r.get(RuleBuffer.HTTP_ACCEPT_ENC)).isEqualTo("gzip");
+        assertThat(r.get(RuleBuffer.HTTP_ACCEPT_LANG)).isEqualTo("de");
+        assertThat(r.get(RuleBuffer.HTTP_CONNECTION)).isEqualTo("close");
+        assertThat(r.get(RuleBuffer.HTTP_REFERER)).isEqualTo("http://r/");
+    }
+
+    @Test
+    void startBufferHoldsTheRequestLineHeadersAndAnEmptyLine() {
+        ParsedRequest r = request("/a?b=1", List.of(h("Host", "x"), h("Accept", "*/*")));
+        assertThat(r.get(RuleBuffer.HTTP_START)).isEqualTo("GET /a?b=1 HTTP/1.1\r\nHost: x\r\nAccept: */*\r\n\r\n");
+        assertThat(r.get(RuleBuffer.HTTP_PROTOCOL)).isEqualTo("HTTP/1.1");
     }
 
     @Test
