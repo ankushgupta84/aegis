@@ -740,10 +740,11 @@ Unsupported reasons the code produces:
 - A modifier with no `content` directly before it, a sticky transform with no buffer before it, or a content naming its buffer twice.
 - A `content` that is empty, unquoted, uses an escape other than `\\ \" \; \: \|`, or holds a non-ASCII character (write `|hex|` instead).
 - A bad `sid`, `rev` or `priority`, a bad `score` or `signature_severity`, an unknown header action or direction, and a header that is not seven fields plus parenthesised options.
+- An `isdataat` with a variable, an unknown option, or `relative` and no match before it.
 - A `bsize` or `urilen` value outside Suricata's integer syntax, or one that always or never holds; `bsize` with no sticky buffer, or on `http.request_body`.
 - No `content`, `pcre`, `bsize` or `urilen` at all.
 
-The Rule engine section of `docs/lld-in-progress.md` records a measurement on ET Open for Suricata 7 (51,814 rules, November 2026): 17,772 active, 29,092 not applicable, 4,950 unsupported.
+The Rule engine section of `docs/lld-in-progress.md` records a measurement on ET Open for Suricata 7 (51,814 rules, November 2026): 17,909 active, 29,092 not applicable, 4,813 unsupported.
 
 ### Supported keywords
 
@@ -831,9 +832,18 @@ Any other flag makes the rule unsupported. The expression must compile on the RE
 
 Numbers are decimal; spaces may surround each part. The grammar is Suricata 7's parser, which differs from its manual in one place: the manual calls `bsize` ranges inclusive, but the code Suricata runs treats them as exclusive, and so does Aegis. A test that always or never holds (`<0`, `>=0`, a range with nothing inside, a `urilen` above 65,535) makes the rule unsupported, as it makes Suricata reject it. `bsize` on `http.request_body` is unsupported: rules see the body only up to the scan limit, so its length there could be the limit's.
 
+**isdataat.** `isdataat:[!]N[,relative][,rawbytes]` tests whether the buffer holds data at a position; `!` inverts it. N is a literal up to 65,535; a `byte_extract` variable makes the rule unsupported.
+
+| Form | Holds when |
+|---|---|
+| `isdataat:N` | a byte exists at index N of the sticky buffer: N < length |
+| `isdataat:N,relative` | N bytes follow the end of the previous `content` or `pcre`: end + N ≤ length |
+
+The two forms differ by one, as they do in Suricata 7's code. A relative test belongs to the buffer of the match before it, so `content:"x"; http_uri; isdataat:5,relative` tests the URI; with no match before it the rule is unsupported. An absolute test with no buffer named reads raw payload, so the rule is not applicable. `rawbytes` is accepted and changes nothing. The test never moves the position later conditions count from. A relative test makes the content before it try each later occurrence, so `content:"/id"; isdataat:!1,relative` holds when any occurrence ends the buffer, as Suricata's rewrite of that pair to `endswith` does.
+
 **flow.** The settings `to_server`, `from_client`, `established`, `stateless`, `only_stream` and `no_stream` are accepted and have no effect. `to_client` and `from_server` make the rule unsupported (responses); any other setting also does.
 
-**Named as unsupported.** The code and its tests name these as rejected keywords: `flowbits`, `xbits`, `threshold`, `detection_filter`, `byte_test`, `byte_jump`, `byte_extract`, `isdataat`, `dsize`, `lua`, `http.header.raw`, `http.request_header`, `tag`, `app-layer-protocol`, `noalert`, `rawbytes`. Response buffers are rejected as response inspection: `http.stat_code`, `http.stat_msg`, `http.response_body`, `http.response_line`, `http.server`, `http.location`, `file.data`, `file_data`, and the modifiers `http_stat_code`, `http_stat_msg`, `http_server_body`. Every other unlisted keyword is rejected the same way.
+**Named as unsupported.** The code and its tests name these as rejected keywords: `flowbits`, `xbits`, `threshold`, `detection_filter`, `byte_test`, `byte_jump`, `byte_extract`, `dsize`, `lua`, `http.header.raw`, `http.request_header`, `tag`, `app-layer-protocol`, `noalert`, `rawbytes`. Response buffers are rejected as response inspection: `http.stat_code`, `http.stat_msg`, `http.response_body`, `http.response_line`, `http.server`, `http.location`, `file.data`, `file_data`, and the modifiers `http_stat_code`, `http_stat_msg`, `http_server_body`. Every other unlisted keyword is rejected the same way.
 
 ### Writing your own rule
 

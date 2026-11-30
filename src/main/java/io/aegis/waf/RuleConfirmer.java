@@ -59,6 +59,8 @@ final class RuleConfirmer {
             case ContentStep content -> contentHolds(steps, index, content);
             case PcreStep pcre -> pcreHolds(steps, index, pcre);
             case SizeStep size -> size.holdsFor(views.get(size.viewId())) && holdsFrom(steps, index + 1);
+            case DataAtStep dataAt -> dataAt.match().holds(views.get(dataAt.viewId()).length(), previousEnd[dataAt.viewId()])
+                    && holdsFrom(steps, index + 1);
         };
     }
 
@@ -100,6 +102,7 @@ final class RuleConfirmer {
                 case ContentStep content -> content.match().isRelative();
                 case PcreStep pcre -> pcre.match().relative();
                 case SizeStep size -> false;
+                case DataAtStep dataAt -> dataAt.match().relative();
             };
             if (relative && step.viewId() == view) {
                 return true;

@@ -3,6 +3,7 @@ package io.aegis.waf;
 import com.google.re2j.PatternSyntaxException;
 import io.aegis.rules.Condition;
 import io.aegis.rules.ContentMatch;
+import io.aegis.rules.DataAtMatch;
 import io.aegis.rules.PcreMatch;
 import io.aegis.rules.SizeMatch;
 import io.aegis.rules.SuricataRule;
@@ -42,6 +43,7 @@ final class RuleCompiler {
             case ContentMatch content -> new ContentStep(viewId, content);
             case PcreMatch pcre -> compilePcre(sid, viewId, pcre);
             case SizeMatch size -> new SizeStep(viewId, size);
+            case DataAtMatch dataAt -> new DataAtStep(viewId, dataAt);
         };
     }
 

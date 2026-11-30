@@ -119,6 +119,7 @@ final class RuleInterpreter {
             case "flow" -> checkFlow(option);
             case "bsize" -> addBufferSize(option);
             case "urilen" -> addUriLength(option);
+            case "isdataat" -> addDataAt(option);
             default -> applyBufferKeyword(option);
         }
     }
@@ -191,6 +192,57 @@ final class RuleInterpreter {
             default -> throw Rejection.syntax("'urilen' option '" + form + "' is neither norm nor raw");
         };
         conditions.add(new SizeMatch(buffer, List.of(), sizeTest(option, parts[0], 65_535)));
+    }
+
+    /**
+     * {@code isdataat:[!]N[,relative][,rawbytes]}. A relative test belongs to the buffer of the
+     * match before it; an absolute one to the sticky buffer, or, with none, to the raw payload, as
+     * a content there would. {@code rawbytes} changes nothing for HTTP buffers and is accepted.
+     */
+    private void addDataAt(RuleOption option) {
+        flushContent(); // the test follows its content's modifiers, so it cannot precede them
+        String[] parts = option.requireValue().split(",", -1);
+        String value = parts[0].strip();
+        boolean negated = value.startsWith("!");
+        String digits = (negated ? value.substring(1) : value).strip();
+        boolean relative = false;
+        for (int i = 1; i < parts.length; i++) {
+            switch (parts[i].strip()) {
+                case "relative" -> relative = true;
+                case "rawbytes" -> { }
+                default -> throw Rejection.syntax("'isdataat' option '" + parts[i].strip() + "' is neither relative nor rawbytes");
+            }
+        }
+        if (digits.isEmpty() || !digits.chars().allMatch(c -> c >= '0' && c <= '9')) {
+            throw Rejection.because("'isdataat' value '" + digits + "' is not a number; byte_extract variables are not supported");
+        }
+        if (digits.length() > 5 || Integer.parseInt(digits) > 65_535) {
+            throw Rejection.syntax("'isdataat' value " + digits + " exceeds 65535");
+        }
+        int position = Integer.parseInt(digits);
+        if (relative) {
+            Condition previous = lastMatch();
+            if (previous == null) {
+                throw Rejection.because("a relative 'isdataat' with no content or pcre before it is not supported");
+            }
+            conditions.add(new DataAtMatch(previous.buffer(), previous.transforms(), position, true, negated));
+        } else if (stickyBuffer != null) {
+            conditions.add(new DataAtMatch(stickyBuffer, List.copyOf(transforms), position, false, negated));
+        } else if (stickyBufferUnknown) {
+            throw Rejection.because("'isdataat' follows a buffer Aegis does not support");
+        } else {
+            readsRawPayload = true;
+        }
+    }
+
+    /** The last content or pcre read so far, or null. */
+    private Condition lastMatch() {
+        for (int i = conditions.size() - 1; i >= 0; i--) {
+            if (conditions.get(i) instanceof ContentMatch || conditions.get(i) instanceof PcreMatch) {
+                return conditions.get(i);
+            }
+        }
+        return null;
     }
 
     private static SizeTest sizeTest(RuleOption option, long max) {

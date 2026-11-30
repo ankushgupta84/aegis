@@ -724,4 +724,30 @@ class RuleEngineTest {
         assertThat(matched(engine, request(RuleBuffer.HTTP_HEADER_NAMES, "\r\nUser-Agent\r\nHost\r\nAccept\r\n\r\n")))
                 .isEmpty();
     }
+
+    @Test
+    void isdataatRelativeMakesTheContentTryItsLaterOccurrences() {
+        // "/id" with nothing after it: the first occurrence fails, the second, at the end, holds.
+        RuleEngine engine = engineOf("http.uri; content:\"/id\"; isdataat:!1,relative; sid:1;");
+
+        assertThat(matchUri(engine, "/id/x/id")).containsExactly(0);
+        assertThat(matchUri(engine, "/id/x/idy")).isEmpty();
+    }
+
+    @Test
+    void isdataatAbsoluteTestsTheWholeView() {
+        RuleEngine engine = engineOf("http.uri; content:\"/a\"; isdataat:4; sid:1;");
+
+        assertThat(matchUri(engine, "/a234")).containsExactly(0);
+        assertThat(matchUri(engine, "/a23")).isEmpty();
+    }
+
+    @Test
+    void isdataatDoesNotMoveThePositionLaterConditionsCountFrom() {
+        RuleEngine engine = engineOf("http.uri; content:\"/a\"; isdataat:2,relative; content:\"b\"; distance:0; within:1; sid:1;");
+
+        assertThat(matchUri(engine, "/abc")).containsExactly(0);
+        assertThat(matchUri(engine, "/ab")).isEmpty();
+        assertThat(matchUri(engine, "/axb")).isEmpty();
+    }
 }

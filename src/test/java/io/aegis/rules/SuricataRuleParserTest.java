@@ -469,7 +469,7 @@ class SuricataRuleParserTest {
     void every_unsupported_keyword_is_named_in_the_reason() {
         for (String keyword : List.of("flowbits:set,x", "xbits:set,x,track ip_src", "threshold:type limit, track by_src, count 1, seconds 60",
                 "detection_filter:track by_src, count 5, seconds 1", "byte_test:4,>,1,0", "byte_jump:2,0", "byte_extract:1,0,v",
-                "isdataat:10", "dsize:>10", "lua:x.lua", "http.header.raw",
+                "base64_decode", "dsize:>10", "lua:x.lua", "http.header.raw",
                 "http.request_header", "tag:session,5,packets", "app-layer-protocol:http", "noalert", "rawbytes")) {
             String name = keyword.split("[:;]")[0];
             assertUnsupported(keyword + "; http.uri; content:\"a\"; sid:1;", "uses keyword '" + name + "', which Aegis does not support");
@@ -658,5 +658,53 @@ class SuricataRuleParserTest {
         SuricataRule rule = active("http.header_names; content:\"|0d 0a|Host|0d 0a 0d 0a|\"; sid:1;");
         assertThat(content(rule, 0).buffer()).isEqualTo(RuleBuffer.HTTP_HEADER_NAMES);
         assertThat(content(rule, 0).pattern()).isEqualTo("\r\nHost\r\n\r\n");
+    }
+
+    // ---- isdataat ----------------------------------------------------------------
+
+    private static DataAtMatch dataAt(SuricataRule rule, int index) {
+        return (DataAtMatch) rule.conditions().get(index);
+    }
+
+    @Test
+    void isdataat_relative_takes_the_buffer_and_transforms_of_the_match_before_it() {
+        SuricataRule rule = active("http.uri; to_lowercase; content:\"/id\"; isdataat:!10,relative; sid:1;");
+        assertThat(dataAt(rule, 1)).isEqualTo(
+                new DataAtMatch(RuleBuffer.HTTP_URI, List.of(Transform.TO_LOWERCASE), 10, true, true));
+        SuricataRule legacy = active("content:\"x\"; http_header; isdataat:5, relative, rawbytes; sid:1;");
+        assertThat(dataAt(legacy, 1)).isEqualTo(new DataAtMatch(RuleBuffer.HTTP_HEADER, List.of(), 5, true, false));
+    }
+
+    @Test
+    void isdataat_absolute_takes_the_sticky_buffer() {
+        SuricataRule rule = active("http.request_body; isdataat:!1; sid:1;");
+        assertThat(dataAt(rule, 0)).isEqualTo(new DataAtMatch(RuleBuffer.HTTP_REQUEST_BODY, List.of(), 1, false, true));
+    }
+
+    @Test
+    void isdataat_with_no_buffer_reads_raw_payload() {
+        assertThat(http("isdataat:10; http.uri; content:\"a\"; sid:1;").status()).isEqualTo(RuleStatus.NOT_APPLICABLE);
+    }
+
+    @Test
+    void isdataat_forms_aegis_cannot_apply_make_the_rule_unsupported() {
+        assertUnsupported("http.uri; isdataat:5,relative; sid:1;", "no content or pcre before it");
+        assertUnsupported("http.uri; content:\"a\"; isdataat:len,relative; sid:1;", "byte_extract");
+        assertUnsupported("http.uri; content:\"a\"; isdataat:70000; sid:1;", "exceeds 65535");
+        assertUnsupported("http.uri; content:\"a\"; isdataat:5,backwards; sid:1;", "neither relative nor rawbytes");
+        assertUnsupported("http.stat_code; isdataat:5; sid:1;", "inspects responses");
+    }
+
+    @Test
+    void isdataat_measures_absolute_and_relative_positions_as_suricata_does() {
+        DataAtMatch absolute = new DataAtMatch(RuleBuffer.HTTP_URI, List.of(), 3, false, false);
+        assertThat(absolute.holds(4, 0)).as("a byte at index 3").isTrue();
+        assertThat(absolute.holds(3, 0)).as("no byte at index 3").isFalse();
+        DataAtMatch relative = new DataAtMatch(RuleBuffer.HTTP_URI, List.of(), 3, true, false);
+        assertThat(relative.holds(5, 2)).as("three bytes after the match").isTrue();
+        assertThat(relative.holds(4, 2)).as("two bytes after the match").isFalse();
+        DataAtMatch nothingAfter = new DataAtMatch(RuleBuffer.HTTP_URI, List.of(), 1, true, true);
+        assertThat(nothingAfter.holds(4, 4)).isTrue();
+        assertThat(nothingAfter.holds(5, 4)).isFalse();
     }
 }
