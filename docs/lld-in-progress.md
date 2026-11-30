@@ -32,7 +32,7 @@
 - Optional `intent:` text on hosts, strategies, and exemptions: settings show what, intent shows why.
 - Guard: deep or multiple inheritance makes configs unreadable.
 
-**To design:** the type catalogue; file layout; the schema format and publication; `aegis explain` output format; hot reload (atomic swap, versioning, rollback, change log); profile versioning so an upgrade never silently shifts `balanced`; false-positive workflow (per-route and per-parameter exclusions).
+**To design:** the type catalogue; file layout; the schema format and publication; `aegis explain` output format; reload history and a change log (the atomic swap is built, HLD §6); profile versioning so an upgrade never silently shifts `balanced`; false-positive workflow (per-route and per-parameter exclusions).
 
 ## Plugin API
 
@@ -126,5 +126,5 @@ Software is free with no gated features. Choose an open-source license.
 - **Config distribution.** HLD §12 says nodes share configuration and does not say how. Today each node reads its own file.
 - **Kill-test parameters.** `product.md` §8 gives example numbers ("e.g. 5,000 rps", "e.g. 4 vCPU"). A kill criterion needs fixed ones.
 - **Blind-window controls.** HLD §8 says layer-4 controls still apply during a window. Per-request rate limiting cannot apply to undecrypted traffic; which controls survive is unstated.
-- **Floors and hot reload** are designed in outline and not built.
+- **Floors** are designed in outline and not built. Reload on SIGHUP is built (HLD §6).
 - **The inspection budget counted garbage-collection pauses and the prefilter.** Resolved: the budget now bounds rule confirmation only, in thread CPU time (HLD §5, "What the budget measures"). The 1,000 rps kill test with the core ruleset passes with no benign blocks.

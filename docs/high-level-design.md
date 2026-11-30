@@ -115,7 +115,14 @@ Product tenets (`product.md` §4) drive these design tenets:
 - **Rule sets:** imported or authored Suricata rules.
 - **Strategies:** an operator-defined bundle of rule sets and knobs that routes can share. Not built yet.
 
-**Built so far:** one YAML file; profile, global, and route scopes; rule sets; exemptions; `aegis explain`. Floors, strategies, lists from plugins, and hot reload are not built.
+**Built so far:** one YAML file; profile, global, and route scopes; rule sets; exemptions; `aegis explain`; reload on SIGHUP. Floors, strategies, and lists from plugins are not built.
+
+**Reload.** SIGHUP reads the file again, builds the whole new pipeline (rule sets and engine, firewall, client-IP trust, routes with WAF policy and backends), and swaps it in with one reference write. Each request reads the pipeline once, when screening starts, and is forwarded on the route that admitted it, so no request mixes two configurations. A replaced route stops pooling backend connections; its requests in flight finish.
+- *Why build first, swap second:* a reload that fails halfway (an unreadable rule file, a backend name that does not resolve, a bad CA file) must leave the running configuration whole. Building in full before the swap makes failure a no-op, logged as `reload_failed`.
+- *Why refuse restart-only changes whole:* the listener, admin endpoint, log, and certificate hosts hold sockets, files and watchers opened at startup. Applying the rest of a file that also changes them would leave the running state matching no file; refusing keeps "the file in force" a true statement.
+- *Why SIGHUP, not an admin endpoint:* the admin listener has no authentication; a signal needs the process owner's rights, which already guard the file.
+- *Cost:* rate-limit buckets and passive health start afresh, since they belong to the replaced firewall and balancers. A reload compiles every rule set again (a few seconds for ET Open) on the signal thread, not on a request path.
+- *Rejected:* versioned configurations with rollback (the previous file is the rollback); carrying rate-limit and health state across (state keyed to settings that may have changed).
 
 **Overrides.** The narrowest scope that sets a knob wins. Overrides use explicit verbs (set, add, remove, disable), never implicit deep merge.
 

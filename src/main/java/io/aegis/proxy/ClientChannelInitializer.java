@@ -9,7 +9,9 @@ import io.netty.handler.codec.http.HttpDecoderConfig;
 import io.netty.handler.codec.http.HttpResponseEncoder;
 import io.netty.handler.ssl.SniHandler;
 import io.netty.handler.timeout.IdleStateHandler;
+import io.netty.handler.codec.http.FullHttpRequest;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -23,12 +25,13 @@ final class ClientChannelInitializer extends ChannelInitializer<Channel> {
 
     private final Listener listener;
     private final Optional<ServerTls> serverTls;
-    private final Screening screening;
+    private final BiFunction<FullHttpRequest, RequestRecord, Screening.Result> screening;
     private final InspectionPool inspection;
     private final Telemetry telemetry;
     private final Drain drain;
 
-    ClientChannelInitializer(Listener listener, Optional<ServerTls> serverTls, Screening screening,
+    ClientChannelInitializer(Listener listener, Optional<ServerTls> serverTls,
+            BiFunction<FullHttpRequest, RequestRecord, Screening.Result> screening,
             InspectionPool inspection, Telemetry telemetry, Drain drain) {
         this.listener = listener;
         this.serverTls = serverTls;
@@ -50,6 +53,6 @@ final class ClientChannelInitializer extends ChannelInitializer<Channel> {
                 new RequestDecoder(decoder, listener.headerTimeout()),
                 new HttpResponseEncoder(),
                 new BodyLimitAggregator(listener.maxBodyBytes()),
-                new RequestHandler(screening::screen, inspection, telemetry, drain, listener.tls()));
+                new RequestHandler(screening, inspection, telemetry, drain, listener.tls()));
     }
 }

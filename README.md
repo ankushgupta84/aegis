@@ -17,7 +17,7 @@ client ──TLS──► Aegis ──► backend
                  └─ logs and metrics at every stage
 ```
 
-Not built yet: HTTP/2 and WebSocket, response inspection, blind-window passthrough, floors, hot reload of configuration, the console, egress controls, SSH, the investigation agent, endpoint agents. Each is described in the docs as part of the whole product.
+Not built yet: HTTP/2 and WebSocket, response inspection, blind-window passthrough, floors, the console, egress controls, SSH, the investigation agent, endpoint agents. Each is described in the docs as part of the whole product.
 
 ## Run it
 

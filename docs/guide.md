@@ -968,6 +968,8 @@ Every line starts with `ts` (UTC, millisecond precision, `2026-11-16T09:30:00.12
 | `connection_error` | a client connection fails outside a request and the cause is not an I/O error | `peer_ip`, `cause` (class name), `detail` |
 | `internal_error` | a bug while handling a request | `request_id`, `cause`, `detail` |
 | `log_events_dropped` | the queue overflowed | `count` |
+| `reload` | a reload put a new configuration in force | `profile`, `routes` (names), `rules` (rules compiled, all sets); `rule_set_loaded` events follow |
+| `reload_failed` | a reload was refused; the configuration in force is unchanged | `reason` |
 | `shutdown` | the drain ended | `requests_cut_off` |
 
 **Fields of a `request` event.**
@@ -1026,7 +1028,9 @@ Counters appear with the `_total` suffix; each histogram has `_bucket`, `_sum`, 
 | `aegis_backend_failures_total` | counter | `backend`, `cause` | attempts charged to a backend's health |
 | `aegis_backend_ejections_total` | counter | `backend` | times a backend left rotation |
 | `aegis_certificate_events_total` | counter | `hostname`, `kind` | `loaded`, `reloaded`, `reload_failed` |
-| `aegis_rules_loaded_total` | counter | `rule_set`, `status` | rules per set at startup: `active`, `not_applicable`, `unsupported` |
+| `aegis_rules_loaded_total` | counter | `rule_set`, `status` | rules per set at startup: `active`, `not_applicable`, `unsupported`; a reload does not add to it |
+| `aegis_rules_in_force` | gauge | none | active rules in the engine in force, after any reload |
+| `aegis_reloads_total` | counter | `result` | reloads: `succeeded`, `refused` |
 | `aegis_connection_errors_total` | counter | `cause` | client connections that failed outside a request, by exception class (simple name) |
 | `aegis_rate_limit_tracked_clients` | gauge | none | clients holding a rate-limit bucket |
 | `aegis_log_events_dropped` | gauge | none | events dropped because the queue was full |
@@ -1112,9 +1116,15 @@ A failure to load a certificate, or a bad `upstream_tls` file, is not a `Startup
 
 **Shutdown.** On SIGTERM or SIGINT Aegis stops accepting connections, closes idle client connections, and marks every later response `Connection: close`. It waits up to `listener.drain_timeout` (default 30s) for requests in flight to finish, then writes a `shutdown` event with `requests_cut_off`, lets queued screening finish (up to 5 seconds), stops the worker threads (up to 5 more seconds), closes the admin listener and certificate watchers, flushes the log, and exits 0. Requests still running at the deadline are cut off.
 
+**Reload.** `kill -HUP <pid>` makes Aegis read its configuration file again and put it in force without closing a connection. It reloads rule files, the firewall, client-IP trust, exemptions, and routes with their WAF settings and backends. The new configuration is built in full first: if the file has an error, a rule file cannot be read, or a backend name does not resolve, nothing changes, standard error prints `Reload refused, configuration unchanged: <reason>`, and a `reload_failed` event records the reason. On success standard output prints `aegis reloaded <file>` and a `reload` event follows.
+
+A request admitted before the reload finishes on its old route; later requests use the new one. Rate-limit buckets and backend health start afresh. Backend connections of replaced routes close as their requests finish.
+
+The `listener`, `admin`, `log` and `tls` sections hold sockets, files and watchers opened at startup. A reload that changes any of them is refused whole (`these settings take effect only on restart: listener`), so the configuration in force always matches one whole file. Change them with a restart.
+
 ### Limits of this release
 
-The README's list of what is not built: HTTP/2 and WebSocket (a request with an `Upgrade` header gets 501), response inspection, blind-window passthrough, floors, hot reload of configuration, the console, egress controls, SSH, the investigation agent, and endpoint agents. Configuration is read once. `AegisServer.start` takes an immutable configuration, rule files are parsed once, backend names resolve once, and the only signal handler is the shutdown hook. A change to the YAML, a rule file, or a backend's DNS takes effect on restart. Certificate files are the one exception. Beyond the README: `tls[].mode: transparent` has no effect, and no `LogSink` can be installed.
+The README's list of what is not built: HTTP/2 and WebSocket (a request with an `Upgrade` header gets 501), response inspection, blind-window passthrough, floors, the console, egress controls, SSH, the investigation agent, and endpoint agents. Configuration changes take effect on SIGHUP (see reload above) or restart; certificate files reload on their own. A backend's DNS is resolved when its route is built, so a changed record takes effect on the next reload. Beyond the README: `tls[].mode: transparent` has no effect, and no `LogSink` can be installed.
 
 ## Troubleshooting
 
@@ -1161,7 +1171,7 @@ Start with the request ID. Every refusal returns it in `X-Request-Id` and the bo
 | A POST fails with 502 where a GET succeeds | only non-sent requests and idempotent methods are retried | `retried` in the event |
 | Backend sees only the proxy's address | Aegis connects from its own address | read `X-Forwarded-For`; Aegis appends the TCP peer |
 | New backend address ignored after a DNS change | names resolve once | restart |
-| Config or rule edit has no effect | no hot reload | restart |
+| Config or rule edit has no effect | the file is read only on start and on SIGHUP | `kill -HUP <pid>`; check the `reload` or `reload_failed` event |
 | `aegis_log_events_dropped` rises, or a `log_events_dropped` event appears | the 65,536-event queue overflowed; the disk is too slow | disk speed, `log.directory` |
 | `aegis event log: cannot write aegis.log: ...` on stderr | disk full or permission error | `log.directory`; `aegis_log_write_failures` |
 | A metric shows only `other` label values | the 10,000-series limit was hit | `aegis_metrics_series_overflow_total{metric=...}` names the metric |

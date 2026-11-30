@@ -43,6 +43,7 @@ final class UpstreamClient {
     private final int connectTimeoutMillis;
     private final Map<BackendAddress, InetSocketAddress> addresses = new HashMap<>();
     private final Map<EventLoop, IdleConnections> pools = new ConcurrentHashMap<>();
+    private volatile boolean retired;
 
     UpstreamClient(Transport transport, UpstreamPolicy policy, Optional<SslContext> tls) {
         this.transport = transport;
@@ -66,7 +67,7 @@ final class UpstreamClient {
      * one, which for TLS backends is returned only after the handshake succeeded.
      */
     Future<UpstreamConnection> acquire(EventLoop loop, BackendAddress backend, boolean allowIdle) {
-        IdleConnections pool = pools.computeIfAbsent(loop, l -> new IdleConnections());
+        IdleConnections pool = pools.computeIfAbsent(loop, l -> new IdleConnections(() -> retired));
         Promise<UpstreamConnection> promise = loop.newPromise();
         UpstreamConnection idle = allowIdle ? pool.take(backend) : null;
         if (idle != null) {
@@ -75,6 +76,21 @@ final class UpstreamClient {
             connect(loop, pool, backend, promise);
         }
         return promise;
+    }
+
+    /**
+     * Stops keeping connections: a reload replaced this route. Requests already using it finish,
+     * and each connection closes when its exchange ends instead of returning to a pool that no
+     * new request will look in.
+     *
+     * <p>Why this is race-free without locks: the flag is set first, then each loop is asked to
+     * close its idle connections. A connection released on a loop before the flag was visible is
+     * in that loop's pool when the close task, queued later, runs there; one released after sees
+     * the flag and closes itself.
+     */
+    void retire() {
+        retired = true;
+        pools.forEach((loop, pool) -> loop.execute(pool::closeAll));
     }
 
     private void connect(EventLoop loop, IdleConnections pool, BackendAddress backend,

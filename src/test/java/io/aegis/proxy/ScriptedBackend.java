@@ -53,6 +53,7 @@ final class ScriptedBackend implements AutoCloseable {
     private final List<Request> requests = new CopyOnWriteArrayList<>();
     private final List<Socket> sockets = new CopyOnWriteArrayList<>();
     private final AtomicInteger connections = new AtomicInteger();
+    private final AtomicInteger openConnections = new AtomicInteger();
     private final Thread acceptor;
 
     private ScriptedBackend(Behavior behavior) throws IOException {
@@ -77,6 +78,11 @@ final class ScriptedBackend implements AutoCloseable {
 
     List<Request> requests() {
         return requests;
+    }
+
+    /** Connections the proxy holds open now: accepted and not yet closed by either side. */
+    int openConnections() {
+        return openConnections.get();
     }
 
     int connections() {
@@ -162,6 +168,7 @@ final class ScriptedBackend implements AutoCloseable {
                 Socket socket = server.accept();
                 sockets.add(socket);
                 connections.incrementAndGet();
+                openConnections.incrementAndGet();
                 Thread worker = new Thread(() -> serve(socket), "scripted-backend-conn");
                 worker.setDaemon(true);
                 worker.start();
@@ -187,6 +194,8 @@ final class ScriptedBackend implements AutoCloseable {
             }
         } catch (IOException e) {
             // The proxy hung up or the test closed the backend; either ends this connection.
+        } finally {
+            openConnections.decrementAndGet();
         }
     }
 

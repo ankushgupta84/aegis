@@ -5,6 +5,7 @@ import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /**
  * Idle keep-alive connections of one event loop, per backend. Touched only by that loop's thread,
@@ -18,6 +19,12 @@ final class IdleConnections {
     static final long MAX_IDLE_NANOS = TimeUnit.SECONDS.toNanos(15);
 
     private final Map<BackendAddress, ArrayDeque<UpstreamConnection>> idle = new HashMap<>();
+    /** True once the route that owns this pool was replaced by a reload: nothing is kept any more. */
+    private final BooleanSupplier retired;
+
+    IdleConnections(BooleanSupplier retired) {
+        this.retired = retired;
+    }
 
     /** A live connection that has been idle for less than the limit, or null. Dead and old ones are closed. */
     UpstreamConnection take(BackendAddress backend) {
@@ -34,11 +41,17 @@ final class IdleConnections {
 
     void put(BackendAddress backend, UpstreamConnection connection) {
         ArrayDeque<UpstreamConnection> connections = idle.computeIfAbsent(backend, b -> new ArrayDeque<>());
-        if (connections.size() >= MAX_PER_BACKEND) {
+        if (retired.getAsBoolean() || connections.size() >= MAX_PER_BACKEND) {
             connection.close();
             return;
         }
         connections.addLast(connection);
+    }
+
+    /** Closes every idle connection. Runs on the pool's loop, like every other method here. */
+    void closeAll() {
+        idle.values().forEach(connections -> connections.forEach(UpstreamConnection::close));
+        idle.clear();
     }
 
     void forget(BackendAddress backend, UpstreamConnection connection) {

@@ -1,27 +1,19 @@
 package io.aegis.proxy;
 
-import io.aegis.firewall.Firewall;
-import io.aegis.http.ClientIpResolver;
-import io.aegis.lb.LoadBalancer;
 import io.aegis.observe.Event;
 import io.aegis.observe.EventLog;
 import io.aegis.observe.Metrics;
 import io.aegis.observe.Redactor;
 import io.aegis.policy.AegisConfig;
-import io.aegis.policy.RoutePolicy;
 import io.aegis.rules.RuleSet;
 import io.aegis.rules.RuleStatus;
 import io.aegis.tls.CertificateEvent;
 import io.aegis.tls.ServerTls;
-import io.aegis.tls.UpstreamTlsContexts;
-import io.aegis.waf.RuleEngine;
 import io.aegis.waf.ThreadCpuClock;
-import io.aegis.waf.Waf;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelOption;
 import io.netty.channel.EventLoopGroup;
-import io.netty.handler.ssl.SslContext;
 import java.net.InetSocketAddress;
 import java.time.Clock;
 import java.util.ArrayDeque;
@@ -32,6 +24,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * The composition root: builds every part from a validated configuration, binds the listeners,
@@ -47,7 +40,11 @@ public final class AegisServer implements AutoCloseable {
     private static final int BACKLOG = 1024;
     private static final long SHUTDOWN_TIMEOUT_SECONDS = 5;
 
-    private final AegisConfig config;
+    private AegisConfig config; // guarded by this; replaced by reload
+    private final LivePipeline pipeline;
+    private final Transport transport;
+    private final Telemetry telemetry;
+    private final ThreadCpuClock inspectionClock;
     private final EventLog events;
     private final Drain drain;
     private final Channel listener;
@@ -57,10 +54,15 @@ public final class AegisServer implements AutoCloseable {
     private final Optional<ServerTls> serverTls;
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    private AegisServer(AegisConfig config, EventLog events, Drain drain, Channel listener, EventLoopGroup workers,
+    private AegisServer(AegisConfig config, LivePipeline pipeline, Transport transport, Telemetry telemetry,
+            ThreadCpuClock inspectionClock, Drain drain, Channel listener, EventLoopGroup workers,
             InspectionPool inspection, Optional<AdminServer> admin, Optional<ServerTls> serverTls) {
         this.config = config;
-        this.events = events;
+        this.pipeline = pipeline;
+        this.transport = transport;
+        this.telemetry = telemetry;
+        this.inspectionClock = inspectionClock;
+        this.events = telemetry.events();
         this.drain = drain;
         this.listener = listener;
         this.workers = workers;
@@ -94,20 +96,17 @@ public final class AegisServer implements AutoCloseable {
 
     private static AegisServer open(AegisConfig config, Deque<Runnable> undo) {
         List<RuleSet> ruleSets = RuleSetLoader.load(config.ruleSets());
-        RuleEngine engine = RuleEngine.compile(ruleSets);
-
         EventLog events = new EventLog(config.log(), List.of(), Clock.systemUTC());
         undo.push(events::close);
         Metrics rawMetrics = new Metrics(SERIES_CAP_PER_METRIC);
         ProxyMetrics metrics = new ProxyMetrics(rawMetrics);
         Telemetry telemetry = new Telemetry(events, metrics, new Redactor(config.log()));
-        Firewall firewall = new Firewall(config.firewall(), System::nanoTime);
-        metrics.registerGauges(firewall, events);
-        ruleSets.forEach(set -> reportRuleSet(set, telemetry));
-
         Transport transport = Transport.best();
-        Routes routes = buildRoutes(config, engine, transport, telemetry);
-        Screening screening = new Screening(new ClientIpResolver(config.clientIp()), firewall, routes, telemetry);
+        ThreadCpuClock inspectionClock = inspectionClock();
+        LivePipeline pipeline = new LivePipeline(Pipeline.build(config, ruleSets, transport, telemetry, inspectionClock));
+        metrics.registerGauges(() -> pipeline.current().firewall().trackedClients(),
+                () -> pipeline.current().engine().ruleCount(), events);
+        pipeline.current().ruleSets().forEach(set -> reportRuleSet(set, telemetry));
 
         Optional<ServerTls> serverTls = config.listener().tls()
                 ? Optional.of(ServerTls.open(config.tlsHosts(), event -> reportCertificate(event, telemetry)))
@@ -120,7 +119,7 @@ public final class AegisServer implements AutoCloseable {
         EventLoopGroup workers = transport.newGroup(Runtime.getRuntime().availableProcessors());
         undo.push(() -> workers.shutdownGracefully(0, SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS).syncUninterruptibly());
         Channel listener = bind(config, workers, transport,
-                new ClientChannelInitializer(config.listener(), serverTls, screening, inspection, telemetry, drain));
+                new ClientChannelInitializer(config.listener(), serverTls, pipeline::screen, inspection, telemetry, drain));
         undo.push(() -> listener.close().syncUninterruptibly());
 
         Optional<AdminServer> admin = config.admin().enabled()
@@ -128,14 +127,15 @@ public final class AegisServer implements AutoCloseable {
                 : Optional.empty();
         admin.ifPresent(a -> undo.push(a::close));
 
-        AegisServer server = new AegisServer(config, events, drain, listener, workers, inspection, admin, serverTls);
+        AegisServer server = new AegisServer(config, pipeline, transport, telemetry, inspectionClock, drain, listener,
+                workers, inspection, admin, serverTls);
         events.write(Event.of("startup")
                 .with("profile", config.profile())
                 .with("port", server.port())
                 .with("admin_port", admin.isPresent() ? server.adminPort() : null)
                 .with("tls", config.listener().tls())
-                .with("routes", routes.all().stream().map(Route::name).toList())
-                .with("rules", engine.ruleCount()));
+                .with("routes", pipeline.current().routes().all().stream().map(Route::name).toList())
+                .with("rules", pipeline.current().engine().ruleCount()));
         return server;
     }
 
@@ -158,24 +158,6 @@ public final class AegisServer implements AutoCloseable {
         }
     }
 
-    private static Routes buildRoutes(AegisConfig config, RuleEngine engine, Transport transport, Telemetry telemetry) {
-        ThreadCpuClock inspectionClock = inspectionClock();
-        List<Route> routes = new ArrayList<>();
-        for (RoutePolicy policy : config.routes()) {
-            Waf waf = new Waf(engine, policy.waf(), inspectionClock, error -> telemetry.events().write(
-                    Event.of("engine_error")
-                            .with("route", policy.name())
-                            .with("exception", error.getClass().getName())
-                            .with("message", error.getMessage())));
-            LoadBalancer balancer = new LoadBalancer(policy.upstream().backends(), policy.upstream().health(), System::nanoTime);
-            Optional<SslContext> tls = policy.upstream().tls().enabled()
-                    ? Optional.of(UpstreamTlsContexts.clientContext(policy.upstream().tls()))
-                    : Optional.empty();
-            routes.add(new Route(policy, waf, balancer, new UpstreamClient(transport, policy.upstream(), tls)));
-        }
-        return new Routes(routes);
-    }
-
     /** The inspection budget counts the request's own CPU time, so a GC pause cannot exhaust it. */
     private static ThreadCpuClock inspectionClock() {
         try {
@@ -187,11 +169,15 @@ public final class AegisServer implements AutoCloseable {
 
     private static void reportRuleSet(RuleSet set, Telemetry telemetry) {
         telemetry.metrics().ruleSetLoaded(set);
-        telemetry.events().write(Event.of("rule_set_loaded")
+        telemetry.events().write(ruleSetEvent(set));
+    }
+
+    private static Event ruleSetEvent(RuleSet set) {
+        return Event.of("rule_set_loaded")
                 .with("rule_set", set.name())
                 .with("active", set.count(RuleStatus.ACTIVE))
                 .with("not_applicable", set.count(RuleStatus.NOT_APPLICABLE))
-                .with("unsupported", set.count(RuleStatus.UNSUPPORTED)));
+                .with("unsupported", set.count(RuleStatus.UNSUPPORTED));
     }
 
     private static void reportCertificate(CertificateEvent event, Telemetry telemetry) {
@@ -200,6 +186,81 @@ public final class AegisServer implements AutoCloseable {
                 .with("hostname", event.hostname())
                 .with("kind", event.kind().name().toLowerCase(Locale.ROOT))
                 .with("detail", event.detail()));
+    }
+
+    /**
+     * Puts a new configuration in force without dropping a connection: rule sets, the firewall,
+     * client IP trust, and routes with their WAF policy and backends. The new pipeline is built in
+     * full before it replaces the old one, so a bad rule file or an unresolvable backend leaves
+     * the running configuration untouched. Requests admitted before the swap finish on the old
+     * routes. Rate-limit buckets and backend health start afresh.
+     *
+     * <p>The listener, admin endpoint, log settings and certificate hosts are bound to sockets,
+     * files and watchers opened at startup; a reload that changes any of them is refused whole,
+     * rather than applied in part.
+     *
+     * @throws ReloadException with the reason, when the reload is refused
+     */
+    public void reload(AegisConfig next) {
+        reload(() -> next);
+    }
+
+    /**
+     * As {@link #reload(AegisConfig)}, reading the configuration with {@code load}; a configuration
+     * error is a refused reload like any other.
+     */
+    public synchronized void reload(Supplier<AegisConfig> load) {
+        try {
+            if (closed.get()) {
+                throw new ReloadException("Aegis is shutting down", null);
+            }
+            AegisConfig next;
+            try {
+                next = load.get();
+            } catch (RuntimeException e) {
+                throw new ReloadException(e.getMessage(), e);
+            }
+            List<String> restartOnly = restartOnlyChanges(config, next);
+            if (!restartOnly.isEmpty()) {
+                throw new ReloadException("these settings take effect only on restart: " + String.join(", ", restartOnly), null);
+            }
+            Pipeline built;
+            try {
+                built = Pipeline.build(next, RuleSetLoader.load(next.ruleSets()), transport, telemetry, inspectionClock);
+            } catch (RuntimeException e) {
+                throw new ReloadException(e.getMessage(), e);
+            }
+            pipeline.swap(built).retire();
+            config = next;
+            // Events only: aegis_rules_loaded_total counts startup; aegis_rules_in_force follows reloads.
+            built.ruleSets().forEach(set -> events.write(ruleSetEvent(set)));
+            telemetry.metrics().reloaded(true);
+            events.write(Event.of("reload")
+                    .with("profile", next.profile())
+                    .with("routes", built.routes().all().stream().map(Route::name).toList())
+                    .with("rules", built.engine().ruleCount()));
+        } catch (ReloadException refused) {
+            telemetry.metrics().reloaded(false);
+            events.write(Event.of("reload_failed").with("reason", refused.getMessage()));
+            throw refused;
+        }
+    }
+
+    private static List<String> restartOnlyChanges(AegisConfig running, AegisConfig next) {
+        List<String> changed = new ArrayList<>();
+        if (!running.listener().equals(next.listener())) {
+            changed.add("listener");
+        }
+        if (!running.admin().equals(next.admin())) {
+            changed.add("admin");
+        }
+        if (!running.log().equals(next.log())) {
+            changed.add("log");
+        }
+        if (!running.tlsHosts().equals(next.tlsHosts())) {
+            changed.add("tls");
+        }
+        return changed;
     }
 
     /** The port the proxy listens on. */

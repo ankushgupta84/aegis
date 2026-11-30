@@ -6,8 +6,10 @@ import io.aegis.config.ConfigLoader;
 import io.aegis.policy.AegisConfig;
 import io.aegis.proxy.AegisServer;
 import io.aegis.proxy.ConfigCheck;
+import io.aegis.proxy.ReloadException;
 import io.aegis.proxy.StartupException;
 import java.nio.file.Path;
+import sun.misc.Signal;
 
 /** Command line entry point: {@code run}, {@code explain}, and {@code check}. The logic lives in {@code io.aegis.proxy}. */
 public final class Aegis {
@@ -29,7 +31,7 @@ public final class Aegis {
             switch (args[0]) {
                 case "explain" -> System.out.print(ConfigExplainer.explain(file));
                 case "check" -> System.out.print(ConfigCheck.report(ConfigLoader.load(file)));
-                default -> run(ConfigLoader.load(file));
+                default -> run(file, ConfigLoader.load(file));
             }
         } catch (ConfigException e) {
             System.err.println(e.getMessage());
@@ -40,14 +42,29 @@ public final class Aegis {
         }
     }
 
-    /** Serves until SIGTERM or SIGINT, then drains and exits 0 (the JVM would otherwise exit 143). */
-    private static void run(AegisConfig config) throws InterruptedException {
+    /**
+     * Serves until SIGTERM or SIGINT, then drains and exits 0 (the JVM would otherwise exit 143).
+     * SIGHUP reads the file again and reloads it; see {@link AegisServer#reload(AegisConfig)}.
+     */
+    private static void run(Path file, AegisConfig config) throws InterruptedException {
         AegisServer server = AegisServer.start(config);
+        // The JVM would treat SIGHUP as a request to exit; handling it replaces that.
+        Signal.handle(new Signal("HUP"), signal -> reload(server, file));
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             server.close();
             Runtime.getRuntime().halt(0);
         }, "aegis-shutdown"));
         System.out.println("aegis listening on port " + server.port());
         Thread.currentThread().join();
+    }
+
+    /** The outcome is also logged as a {@code reload} or {@code reload_failed} event. */
+    private static void reload(AegisServer server, Path file) {
+        try {
+            server.reload(() -> ConfigLoader.load(file));
+            System.out.println("aegis reloaded " + file);
+        } catch (ReloadException e) {
+            System.err.println("Reload refused, configuration unchanged: " + e.getMessage());
+        }
     }
 }

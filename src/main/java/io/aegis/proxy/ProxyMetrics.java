@@ -1,6 +1,5 @@
 package io.aegis.proxy;
 
-import io.aegis.firewall.Firewall;
 import io.aegis.observe.CounterHandle;
 import io.aegis.observe.EventLog;
 import io.aegis.observe.HistogramHandle;
@@ -13,6 +12,7 @@ import io.aegis.tls.CertificateEvent;
 import io.aegis.waf.InspectionGap;
 import io.aegis.waf.RuleHit;
 import java.util.Locale;
+import java.util.function.DoubleSupplier;
 
 /**
  * Owns every metric handle of the proxy, so the stages report facts by name and none of them
@@ -36,6 +36,7 @@ final class ProxyMetrics {
     private final CounterHandle backendEjections;
     private final CounterHandle certificateEvents;
     private final CounterHandle rules;
+    private final CounterHandle reloads;
     private final CounterHandle connectionErrors;
 
     ProxyMetrics(Metrics metrics) {
@@ -57,13 +58,16 @@ final class ProxyMetrics {
                 "hostname", "kind");
         rules = metrics.counter("aegis_rules_loaded_total", "Rules per rule set and classification at startup",
                 "rule_set", "status");
+        reloads = metrics.counter("aegis_reloads_total", "Configuration reloads, by result", "result");
         connectionErrors = metrics.counter("aegis_connection_errors_total",
                 "Client connections that failed outside a request, by exception class", "cause");
     }
 
     /** Gauges read at scrape time; registered once the objects they read exist. */
-    void registerGauges(Firewall firewall, EventLog events) {
-        metrics.gauge("aegis_rate_limit_tracked_clients", "Clients holding a rate-limit bucket", firewall::trackedClients);
+    /** Gauges read what is in force when scraped, so they follow a reload. */
+    void registerGauges(DoubleSupplier trackedClients, DoubleSupplier rulesInForce, EventLog events) {
+        metrics.gauge("aegis_rate_limit_tracked_clients", "Clients holding a rate-limit bucket", trackedClients);
+        metrics.gauge("aegis_rules_in_force", "Active rules compiled into the engine in force", rulesInForce);
         metrics.gauge("aegis_log_events_dropped", "Events dropped because the log queue was full", events::droppedEvents);
         metrics.gauge("aegis_log_write_failures", "Events that could not be written to the local log", events::writeFailures);
         metrics.gauge("aegis_log_sink_failures", "Events a log sink failed to accept", events::sinkFailures);
@@ -104,6 +108,10 @@ final class ProxyMetrics {
 
     void certificate(CertificateEvent event) {
         certificateEvents.increment(event.hostname(), event.kind().name().toLowerCase(Locale.ROOT));
+    }
+
+    void reloaded(boolean succeeded) {
+        reloads.increment(succeeded ? "succeeded" : "refused");
     }
 
     void ruleSetLoaded(RuleSet set) {
