@@ -578,7 +578,7 @@ Aegis reads rules in Suricata 7 syntax, scores each match, and blocks a request 
 Judging runs in four steps.
 
 1. **Prefilter.** Every active rule contributes one literal, its fast pattern: the content flagged `fast_pattern`, else the longest non-negated content. One Aho-Corasick pass per view of the request marks every rule whose literal occurs. The cost depends on the request's length, not on the number of rules. A rule with no non-negated content (a `pcre` alone, for example) has no literal and is a candidate on every request.
-2. **Confirmation.** Each candidate rule is checked in full: every content and pcre in order, with `offset`, `depth`, `distance`, `within`, `startswith` and `endswith` applied. A content that occurs several times is tried at each occurrence until the rest of the rule holds. A `pcre` takes its first match only.
+2. **Confirmation.** Each candidate rule is checked in full: every content and pcre in order, with `offset`, `depth`, `distance`, `within`, `startswith` and `endswith` applied. A content that occurs several times is tried at each occurrence until the rest of the rule holds, but only when a later relative condition on the same buffer depends on where it matched; otherwise one attempt decides. A `pcre` takes its first match only. A relative `pcre` (`/R`) runs on the rest of the buffer after the previous match, as in Suricata, so `^` anchors there.
 3. **Score.** Each confirmed rule adds its score once, however often it matched, but only if its mode is `block`. A `monitor` hit is logged with 0 points. A `disabled` rule is never evaluated.
 4. **Verdict.** The request is blocked when the total reaches `waf.block_threshold` (whole number of 1 or more; 5 in every profile), or when an inspection gap occurs whose policy is `block`.
 
@@ -877,7 +877,7 @@ The code and docs state no sid-range convention for user rules beyond the core f
 ### Caveats
 
 - **Linear-time regex.** `pcre` runs on RE2/J, so no rule can be turned into a ReDoS. A `pcre` that needs lookaround or backreferences makes its whole rule unsupported.
-- **First match only.** A `pcre` takes its first match. A `content` retries each occurrence when a later relative condition fails; a `pcre` does not.
+- **First match only.** A `pcre` takes its first match. A `content` retries each occurrence when a later relative condition on the same buffer fails; a `pcre` does not.
 - **Not verified against Suricata.** Matching follows Suricata's semantics but has not been compared with Suricata itself on a replayed traffic corpus.
 - **Requests only.** Response rules are unsupported, and so are rules that need state across requests (`flowbits`, `threshold`, `detection_filter`).
 - **Decoded HTTP, not raw payload.** Rules that match raw TCP bytes are not applicable.

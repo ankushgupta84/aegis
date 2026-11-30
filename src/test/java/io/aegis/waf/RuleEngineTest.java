@@ -525,6 +525,69 @@ class RuleEngineTest {
     }
 
     @Test
+    void aFailedAbsoluteRegexIsNotRetriedForEachOccurrenceOfTheContentBeforeIt() {
+        RuleEngine engine = engine(rule(1, uri("=").build(), pcre(URI, "never", false, false)));
+        long[] reads = {0};
+        LongSupplier countingClock = () -> {
+            reads[0]++;
+            return 0;
+        };
+
+        MatchResult result = engine.match(request(URI, "a=1&".repeat(10_000)), index -> true, 1_000, countingClock);
+
+        assertThat(result.matchedRuleIndexes()).isEmpty();
+        // Start, before the rule, and the end of the result: no read per occurrence of "=".
+        assertThat(reads[0]).isLessThan(5);
+    }
+
+    @Test
+    void anAbsoluteRegexAfterAContentStillMatches() {
+        RuleEngine engine = engine(rule(1, uri("=").build(), pcre(URI, "or 1=1", false, false)));
+
+        assertThat(engine.match(request(URI, "a=b&c=d or 1=1"), index -> true, Long.MAX_VALUE, () -> 0L)
+                .matchedRuleIndexes()).containsExactly(0);
+    }
+
+    @Test
+    void aCaretInARelativeRegexAnchorsRightAfterThePreviousMatch() {
+        RuleEngine engine = engine(rule(1, uri("id=").build(), pcre(URI, "^\\d+$", false, true)));
+
+        assertThat(engine.match(request(URI, "/x?id=42"), index -> true, Long.MAX_VALUE, () -> 0L)
+                .matchedRuleIndexes()).containsExactly(0);
+        assertThat(engine.match(request(URI, "/x?id=a42"), index -> true, Long.MAX_VALUE, () -> 0L)
+                .matchedRuleIndexes()).isEmpty();
+    }
+
+    @Test
+    void aRelativeRegexEndSetsWhereTheNextRelativeStepStarts() {
+        RuleEngine engine = engine(rule(1, uri("id=").build(), pcre(URI, "^\\d+", false, true),
+                uri("&").distance(0).within(1).build()));
+
+        assertThat(engine.match(request(URI, "/x?id=42&y"), index -> true, Long.MAX_VALUE, () -> 0L)
+                .matchedRuleIndexes()).containsExactly(0);
+        assertThat(engine.match(request(URI, "/x?id=42z&y"), index -> true, Long.MAX_VALUE, () -> 0L)
+                .matchedRuleIndexes()).isEmpty();
+    }
+
+    @Test
+    void aRelativeRegexStillTriesEveryOccurrenceOfTheContentBeforeIt() {
+        // Only the third "=" is followed by a digit.
+        RuleEngine engine = engine(rule(1, uri("=").build(), pcre(URI, "^\\d", false, true)));
+
+        assertThat(engine.match(request(URI, "a=x&b=y&c=7"), index -> true, Long.MAX_VALUE, () -> 0L)
+                .matchedRuleIndexes()).containsExactly(0);
+    }
+
+    @Test
+    void aRelativeStepOnAnotherViewDoesNotDependOnThisOccurrence() {
+        RuleEngine engine = engine(rule(1, uri("=").build(), pcre(URI, "never", false, false),
+                content(RuleBuffer.HTTP_HEADER, "x").distance(0).build()));
+
+        assertThat(engine.match(request(URI, "a=1&b=2"), index -> true, Long.MAX_VALUE, () -> 0L)
+                .matchedRuleIndexes()).isEmpty();
+    }
+
+    @Test
     void theBudgetIsCheckedBetweenOccurrencesOfOneContent() {
         RuleEngine engine = engine(rule(1, uri("a").build(), uri("never").distance(0).within(1).build()));
         long[] reads = {0};

@@ -1,6 +1,7 @@
 package io.aegis.waf;
 
 import com.google.re2j.Matcher;
+import java.nio.CharBuffer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.LongSupplier;
@@ -68,13 +69,14 @@ final class RuleConfirmer {
             return start < 0 && holdsFrom(steps, index + 1);
         }
         int endBefore = previousEnd[view];
+        boolean occurrenceMatters = laterStepIsRelative(steps, index, view);
         while (start >= 0) {
             previousEnd[view] = start + step.length();
             if (holdsFrom(steps, index + 1)) {
                 return true;
             }
             previousEnd[view] = endBefore;
-            if (outOfTime()) {
+            if (!occurrenceMatters || outOfTime()) {
                 return false;
             }
             start = step.indexIn(text, start + 1, latest);
@@ -82,12 +84,39 @@ final class RuleConfirmer {
         return false;
     }
 
+    /**
+     * True when a step after {@code index} reads where a match on {@code view} ended. Only a
+     * relative step on the same view does; every other step gives the same answer whichever
+     * occurrence came before it, so retrying the next occurrence cannot change the outcome. Without
+     * this check, a rule such as {@code content:"="; pcre:"/.../"} reruns its regex over the whole
+     * view once per {@code =}, which is quadratic in the body size.
+     */
+    private static boolean laterStepIsRelative(List<Step> steps, int index, int view) {
+        for (int later = index + 1; later < steps.size(); later++) {
+            Step step = steps.get(later);
+            boolean relative = switch (step) {
+                case ContentStep content -> content.match().isRelative();
+                case PcreStep pcre -> pcre.match().relative();
+            };
+            if (relative && step.viewId() == view) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean pcreHolds(List<Step> steps, int index, PcreStep step) {
         int view = step.viewId();
         String text = views.get(view);
+        // A relative regex runs on the rest of the view, as Suricata runs it, so ^ anchors right
+        // after the previous match. CharBuffer.wrap is a view of the text, not a copy.
         int from = step.match().relative() ? previousEnd[view] : 0;
-        Matcher matcher = step.pattern().matcher(text);
-        boolean found = from <= text.length() && matcher.find(from);
+        boolean found = false;
+        Matcher matcher = null;
+        if (from <= text.length()) {
+            matcher = step.pattern().matcher(from == 0 ? text : CharBuffer.wrap(text, from, text.length()));
+            found = matcher.find();
+        }
         if (step.negated()) {
             return !found && holdsFrom(steps, index + 1);
         }
@@ -95,7 +124,7 @@ final class RuleConfirmer {
             return false;
         }
         int endBefore = previousEnd[view];
-        previousEnd[view] = matcher.end();
+        previousEnd[view] = from + matcher.end();
         if (holdsFrom(steps, index + 1)) {
             return true;
         }

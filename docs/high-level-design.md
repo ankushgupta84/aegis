@@ -79,6 +79,8 @@ Product tenets (`product.md` §4) drive these design tenets:
 - *Cost:* a CPU-clock read costs about 140 ns against 11 ns for wall time, paid once per candidate rule and occurrence, never per byte. A JVM that cannot measure thread CPU time refuses to start; there is no wall-clock fallback.
 - *Rejected:* raising the default budget (it would have to grow with the scan limit, and would loosen the bound on confirmation); passing on overrun in `balanced` (it lets an attacker who can force an overrun skip inspection).
 
+**Occurrences.** A content that occurs many times is retried at each occurrence only when a later relative condition on the same buffer reads where it ended. *Why:* any other later condition gives the same answer whichever occurrence preceded it, and retrying made `content:"="; pcre:...` rerun its regex once per `=`, quadratic in the body size (20 ms on a 4 KB form body).
+
 **Parity.** A traffic corpus replayed through real Suricata and Aegis, with alerts diffed, proves the engine. Suricata's own engine analysis output checks the parser. A target Suricata keyword version is pinned, because ET publishes rule files per version.
 
 **Ingress coverage.** ET is strongest for egress and command-and-control, so Aegis ships `aegis-core.rules`: web-attack rules written by us in Suricata syntax, each with `metadata: score N`, enabled in block mode. *Why:* without it no decided ruleset blocks SQL injection, XSS, or path traversal, and the acceptance criteria cannot be met. *Rejected for now:* a CRS (SecLang) importer, a second rule language and engine semantics to match. It stays open as a later addition.
