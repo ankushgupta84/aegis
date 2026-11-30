@@ -3,6 +3,7 @@ package io.aegis.waf;
 import io.aegis.http.RequestBuffers;
 import io.aegis.rules.RuleSet;
 import io.aegis.rules.SuricataRule;
+import io.aegis.rules.Transform;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -45,8 +46,38 @@ public final class RuleEngine {
                 rules.add(compiler.compile(rule, ruleSet.name()));
             }
         }
-        List<ViewKey> views = compiler.views();
-        return new RuleEngine(rules, views, buildPrefilters(rules, views.size()), alwaysCandidates(rules));
+        List<ViewKey> views = new ArrayList<>(compiler.views());
+        int[] prefilterViewOf = prefilterViews(views);
+        return new RuleEngine(rules, List.copyOf(views), buildPrefilters(rules, views.size(), prefilterViewOf),
+                alwaysCandidates(rules));
+    }
+
+    /**
+     * Maps each view to the view its fast patterns are scanned in: the same buffer and transforms
+     * with {@code to_lowercase} left out, appended to {@code views} if no rule uses it directly.
+     *
+     * <p>Why: the prefilter already folds ASCII case, and leaving out {@code to_lowercase} changes
+     * a view only in ASCII case. Lowercasing makes no {@code %}, {@code +} or whitespace, and URL
+     * decoding reads hex digits in either case, so each later transform gives the same text up to
+     * case. Rules on {@code http.request_body} and {@code http.request_body; to_lowercase} then
+     * share one automaton and one pass over the body, and the lowercased copy is built only if a
+     * candidate needs it. Confirmation still runs on the rule's own view.
+     */
+    private static int[] prefilterViews(List<ViewKey> views) {
+        int compiledViews = views.size();
+        int[] prefilterViewOf = new int[compiledViews];
+        for (int view = 0; view < compiledViews; view++) {
+            ViewKey key = views.get(view);
+            ViewKey folded = new ViewKey(key.buffer(),
+                    key.transforms().stream().filter(t -> t != Transform.TO_LOWERCASE).toList());
+            int id = views.indexOf(folded);
+            if (id < 0) {
+                views.add(folded);
+                id = views.size() - 1;
+            }
+            prefilterViewOf[view] = id;
+        }
+        return prefilterViewOf;
     }
 
     /**
@@ -96,6 +127,11 @@ public final class RuleEngine {
         return alwaysCandidates.cardinality();
     }
 
+    /** How many views the prefilter scans, for tests. */
+    int prefilterViewCount() {
+        return (int) prefilters.stream().filter(Objects::nonNull).count();
+    }
+
     /** Approximate bytes held by the prefilter tables, for capacity planning and tests. */
     long prefilterBytes() {
         return prefilters.stream().filter(Objects::nonNull).mapToLong(ViewPrefilter::approximateBytes).sum();
@@ -112,7 +148,7 @@ public final class RuleEngine {
         return candidates;
     }
 
-    private static List<ViewPrefilter> buildPrefilters(List<CompiledRule> rules, int viewCount) {
+    private static List<ViewPrefilter> buildPrefilters(List<CompiledRule> rules, int viewCount, int[] prefilterViewOf) {
         List<List<String>> patterns = new ArrayList<>();
         List<List<Integer>> owners = new ArrayList<>();
         for (int view = 0; view < viewCount; view++) {
@@ -122,8 +158,9 @@ public final class RuleEngine {
         for (int rule = 0; rule < rules.size(); rule++) {
             ContentStep fast = rules.get(rule).fastPattern().orElse(null);
             if (fast != null) {
-                patterns.get(fast.viewId()).add(fast.match().pattern());
-                owners.get(fast.viewId()).add(rule);
+                int view = prefilterViewOf[fast.viewId()];
+                patterns.get(view).add(fast.match().pattern());
+                owners.get(view).add(rule);
             }
         }
         List<ViewPrefilter> prefilters = new ArrayList<>();

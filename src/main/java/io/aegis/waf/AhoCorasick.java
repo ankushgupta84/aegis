@@ -9,7 +9,10 @@ import java.util.function.IntConsumer;
  *
  * <p>It is a full DFA: the failure links of the classic Aho-Corasick automaton are resolved at
  * build time into the transition table, so scanning never walks back along a link. The table is a
- * flat {@code int[]} indexed {@code state * classCount + byteClass}.
+ * flat {@code int[]} indexed {@code row + byteClass}, where a state's row is
+ * {@code state * classCount}. Each entry holds the next state's row, not its number, and is
+ * negated ({@code ~row}) when that state ends a pattern, so the scan does one load per byte and
+ * touches the output lists only on a hit.
  *
  * <p><b>Byte classes.</b> Patterns use few distinct bytes, so the 256 byte values are mapped to
  * equivalence classes first: bytes that look the same to every pattern share a class, and all
@@ -29,6 +32,7 @@ final class AhoCorasick {
 
     private final int[] classOf;
     private final int classCount;
+    /** Next state's row by {@code row + byteClass}; {@code ~row} when that state ends a pattern. */
     private final int[] table;
     /** Per state, the ids of all patterns that end there, own and inherited by suffix; null when none. */
     private final int[][] outputs;
@@ -43,18 +47,31 @@ final class AhoCorasick {
         Trie trie = buildTrie(patterns);
         int[] failure = new int[trie.stateCount];
         int[] breadthFirst = completeTransitions(trie, failure);
-        table = Arrays.copyOf(trie.table, trie.stateCount * classCount);
         outputs = collectOutputs(trie, failure, breadthFirst);
+        table = rowTable(trie.table, trie.stateCount * classCount, outputs, classCount);
+    }
+
+    private static int[] rowTable(int[] stateTable, int length, int[][] outputs, int classCount) {
+        int[] rows = new int[length];
+        for (int slot = 0; slot < length; slot++) {
+            int next = stateTable[slot];
+            int row = Math.multiplyExact(next, classCount);
+            rows[slot] = outputs[next] == null ? row : ~row;
+        }
+        return rows;
     }
 
     /** Calls {@code onPattern} with the id of every pattern occurrence, at the position it ends. */
     void scan(String text, IntConsumer onPattern) {
-        int state = ROOT;
-        for (int i = 0; i < text.length(); i++) {
-            state = table[state * classCount + classOf[text.charAt(i)]];
-            int[] ids = outputs[state];
-            if (ids != null) {
-                for (int id : ids) {
+        int row = ROOT;
+        int length = text.length();
+        for (int i = 0; i < length; i++) {
+            int entry = table[row + classOf[text.charAt(i)]];
+            if (entry >= 0) {
+                row = entry;
+            } else {
+                row = ~entry;
+                for (int id : outputs[row / classCount]) {
                     onPattern.accept(id);
                 }
             }

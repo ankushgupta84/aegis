@@ -525,6 +525,26 @@ class RuleEngineTest {
     }
 
     @Test
+    void aLowercasedViewSharesThePrefilterOfItsBaseView() {
+        RuleEngine engine = engine(
+                rule(1, content(RuleBuffer.HTTP_REQUEST_BODY, "union").build()),
+                rule(2, content(RuleBuffer.HTTP_REQUEST_BODY, "select").transforms(Transform.TO_LOWERCASE).build()));
+
+        assertThat(engine.prefilterViewCount()).isEqualTo(1);
+        assertThat(engine.match(requestOf(Map.of(RuleBuffer.HTTP_REQUEST_BODY, "x=UNION SELECT 1")),
+                index -> true, Long.MAX_VALUE, () -> 0L).matchedRuleIndexes()).containsExactly(1);
+    }
+
+    @Test
+    void aLowercaseOnlyRuleIsStillFoundThroughTheBaseViewsAutomaton() {
+        RuleEngine engine = engine(rule(1, content(RuleBuffer.HTTP_REQUEST_BODY, "select")
+                .transforms(Transform.URL_DECODE, Transform.TO_LOWERCASE).build()));
+
+        assertThat(engine.match(requestOf(Map.of(RuleBuffer.HTTP_REQUEST_BODY, "q=%53ELECT")),
+                index -> true, Long.MAX_VALUE, () -> 0L).matchedRuleIndexes()).containsExactly(0);
+    }
+
+    @Test
     void aFailedAbsoluteRegexIsNotRetriedForEachOccurrenceOfTheContentBeforeIt() {
         RuleEngine engine = engine(rule(1, uri("=").build(), pcre(URI, "never", false, false)));
         long[] reads = {0};
