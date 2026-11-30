@@ -29,6 +29,7 @@ public final class Waf {
     private final Consumer<RuntimeException> onEngineError;
     private final RuleMode[] modes;
     private final int[] scores;
+    private final long budgetNanos;
     private final Set<Integer> enabledSids = new HashSet<>();
     private final Set<String> enabledRuleSets = new HashSet<>();
 
@@ -39,6 +40,7 @@ public final class Waf {
         this.onEngineError = onEngineError;
         this.modes = new RuleMode[engine.ruleCount()];
         this.scores = new int[engine.ruleCount()];
+        this.budgetNanos = policy.knobs().inspectionBudget().toNanos();
         for (int i = 0; i < modes.length; i++) {
             CompiledRule rule = engine.rule(i);
             modes[i] = policy.sidModes().getOrDefault(rule.sid(),
@@ -82,10 +84,8 @@ public final class Waf {
 
     /** Runs the engine; an engine failure is reported and yields no matches, since none can be trusted. */
     private MatchResult inspect(RequestBuffers buffers, Skips skips, List<InspectionGap> gaps) {
-        long now = nanoClock.getAsLong();
-        long deadline = now + policy.knobs().inspectionBudget().toNanos();
         try {
-            MatchResult result = engine.match(buffers, index -> isEnabled(index, skips), deadline, nanoClock);
+            MatchResult result = engine.match(buffers, index -> isEnabled(index, skips), budgetNanos, nanoClock);
             if (result.budgetExceeded()) {
                 gaps.add(InspectionGap.TIME_BUDGET_EXCEEDED);
             }

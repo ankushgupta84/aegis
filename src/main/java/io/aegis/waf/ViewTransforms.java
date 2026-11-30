@@ -58,6 +58,9 @@ final class ViewTransforms {
     }
 
     private static String compressWhitespace(String text) {
+        if (!needsCompressing(text)) {
+            return text;
+        }
         StringBuilder compressed = new StringBuilder(text.length());
         boolean inRun = false;
         for (int i = 0; i < text.length(); i++) {
@@ -74,13 +77,41 @@ final class ViewTransforms {
     }
 
     private static String stripWhitespace(String text) {
+        int first = firstWhitespace(text);
+        if (first < 0) {
+            return text;
+        }
         StringBuilder stripped = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); i++) {
+        stripped.append(text, 0, first);
+        for (int i = first + 1; i < text.length(); i++) {
             if (!isWhitespace(text.charAt(i))) {
                 stripped.append(text.charAt(i));
             }
         }
-        return stripped.length() == text.length() ? text : stripped.toString();
+        return stripped.toString();
+    }
+
+    private static int firstWhitespace(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (isWhitespace(text.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** True when the text holds a whitespace char other than a lone space, the only form compressing keeps. */
+    private static boolean needsCompressing(String text) {
+        boolean previousWasWhitespace = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            boolean whitespace = isWhitespace(c);
+            if (whitespace && (c != ' ' || previousWasWhitespace)) {
+                return true;
+            }
+            previousWasWhitespace = whitespace;
+        }
+        return false;
     }
 
     /** Space, tab, newline, vertical tab, form feed, carriage return: C's {@code isspace}. */

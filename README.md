@@ -87,7 +87,7 @@ Of ET Open's 51,697 rules, 13,564 are active today. The breakdown and the keywor
 
 `scripts/kill-test.sh` runs the test defined in `docs/product.md` §8: the same open-loop load sent straight to a backend and then through Aegis, with the difference in p99 as the result. The load generator measures each request from its intended send time, so a slow server cannot hide its own tail latency.
 
-The sample configuration does not pass it yet. Its 100 requests-per-second rate limit throttles the load generator, so measure with `firewall.rate_limit.enabled: false`. With that change, at 1,000 rps on a 20-core machine, Aegis adds 0.6 ms at p50 and 9.6 ms at p99, but blocks about 2% of benign requests: the 5 ms inspection budget counts garbage-collection pauses, and `balanced` blocks on an overrun. The [guide](docs/guide.md#measuring-overhead) has the details.
+The sample configuration's 100 requests-per-second rate limit throttles the load generator, so measure with `firewall.rate_limit.enabled: false`. With that change, at 1,000 rps with the core ruleset, the test passes: Aegis adds 0.7 ms at p50 and 9.5 ms at p99, blocks every attack, and blocks no benign request. The full test, ET Open at 5,000 rps, has not been run. The [guide](docs/guide.md#measuring-overhead) has the details.
 
 ## Layout
 

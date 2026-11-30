@@ -52,13 +52,24 @@ public final class RuleEngine {
     /**
      * Returns the enabled rules that match the request.
      *
-     * @param ruleEnabled  false for a rule index to skip it without evaluating it
-     * @param deadlineNanos when {@code nanoClock} passes this, evaluation stops and the result says so
+     * <p>The budget covers confirmation only, and starts once the prefilter has picked the
+     * candidates. The prefilter is a single pass per view, linear in the request's size and capped
+     * by the body scan limit, so it needs no budget. Confirmation is where crafted input can
+     * multiply the work (occurrences times candidate rules), and that is what the budget bounds.
+     *
+     * @param ruleEnabled false for a rule index to skip it without evaluating it
+     * @param budgetNanos how far {@code nanoClock} may advance during confirmation before
+     *                    evaluation stops and the result says so
      */
-    public MatchResult match(RequestBuffers buffers, IntPredicate ruleEnabled, long deadlineNanos, LongSupplier nanoClock) {
+    public MatchResult match(RequestBuffers buffers, IntPredicate ruleEnabled, long budgetNanos, LongSupplier nanoClock) {
+        if (budgetNanos < 0) {
+            throw new IllegalArgumentException("budget must not be negative: " + budgetNanos);
+        }
         RequestViews requestViews = new RequestViews(buffers, views);
         BitSet candidates = findCandidates(requestViews);
-        RuleConfirmer confirmer = new RuleConfirmer(requestViews, views.size(), deadlineNanos, nanoClock);
+        long start = nanoClock.getAsLong();
+        long deadline = budgetNanos > Long.MAX_VALUE - start ? Long.MAX_VALUE : start + budgetNanos;
+        RuleConfirmer confirmer = new RuleConfirmer(requestViews, views.size(), deadline, nanoClock);
         int[] matched = new int[candidates.cardinality()];
         int matchedCount = 0;
         for (int rule = candidates.nextSetBit(0); rule >= 0; rule = candidates.nextSetBit(rule + 1)) {

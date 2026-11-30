@@ -67,4 +67,31 @@ class ViewTransformsTest {
 
         assertThat(ViewTransforms.apply(text, List.of(URL_DECODE, TO_LOWERCASE, STRIP_WHITESPACE))).isSameAs(text);
     }
+
+    @Test
+    void compressWhitespaceLeavesSingleSpacesAsTheyAre() {
+        String text = "select * from users";
+        assertThat(ViewTransforms.apply(text, List.of(COMPRESS_WHITESPACE))).isSameAs(text);
+    }
+
+    @Test
+    void compressWhitespaceCollapsesTwoSpacesAndALoneTab() {
+        assertThat(ViewTransforms.apply("a  b", List.of(COMPRESS_WHITESPACE))).isEqualTo("a b");
+        assertThat(ViewTransforms.apply("a\tb", List.of(COMPRESS_WHITESPACE))).isEqualTo("a b");
+        assertThat(ViewTransforms.apply("a ", List.of(COMPRESS_WHITESPACE))).isEqualTo("a ");
+        assertThat(ViewTransforms.apply("a  ", List.of(COMPRESS_WHITESPACE))).isEqualTo("a ");
+    }
+
+    @Test
+    void stripWhitespaceKeepsTheTextBeforeTheFirstWhitespace() {
+        assertThat(ViewTransforms.apply("abc d", List.of(STRIP_WHITESPACE))).isEqualTo("abcd");
+        assertThat(ViewTransforms.apply("abc\n", List.of(STRIP_WHITESPACE))).isEqualTo("abc");
+    }
+
+    @Test
+    void textWithoutWhitespaceIsNotCopiedByEitherWhitespaceTransform() {
+        String text = "a".repeat(65_536);
+        assertThat(ViewTransforms.apply(text, List.of(COMPRESS_WHITESPACE))).isSameAs(text);
+        assertThat(ViewTransforms.apply(text, List.of(STRIP_WHITESPACE))).isSameAs(text);
+    }
 }

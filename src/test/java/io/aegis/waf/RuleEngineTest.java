@@ -489,20 +489,47 @@ class RuleEngineTest {
     }
 
     @Test
-    void aDeadlineAlreadyPastEvaluatesNothing() {
+    void aBudgetSpentBeforeTheFirstRuleEvaluatesNothing() {
         RuleEngine engine = engine(rule(1, uri("ab").build()));
+        long[] reads = {0};
+        LongSupplier clock = () -> reads[0]++ == 0 ? 0 : 11;
 
-        MatchResult result = engine.match(request(URI, "ab"), index -> true, 10, () -> 11L);
+        MatchResult result = engine.match(request(URI, "ab"), index -> true, 10, clock);
 
         assertThat(result.budgetExceeded()).isTrue();
         assertThat(result.matchedRuleIndexes()).isEmpty();
     }
 
     @Test
+    void theBudgetStartsWhenConfirmationStarts() {
+        RuleEngine engine = engine(rule(1, uri("ab").build()));
+        long[] now = {0};
+        IntPredicate prefilterTookLong = index -> true;
+        // The clock already reads far past any start the caller could have taken; only time spent
+        // after the engine's own first reading counts.
+        now[0] = 1_000_000;
+
+        MatchResult result = engine.match(request(URI, "ab"), prefilterTookLong, 10, () -> now[0]);
+
+        assertThat(result.budgetExceeded()).isFalse();
+        assertThat(result.matchedRuleIndexes()).containsExactly(0);
+    }
+
+    @Test
+    void aNegativeBudgetIsRejected() {
+        RuleEngine engine = engine(rule(1, uri("ab").build()));
+
+        assertThatThrownBy(() -> engine.match(request(URI, "ab"), index -> true, -1, () -> 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("negative");
+    }
+
+    @Test
     void theBudgetIsCheckedBetweenOccurrencesOfOneContent() {
         RuleEngine engine = engine(rule(1, uri("a").build(), uri("never").distance(0).within(1).build()));
         long[] reads = {0};
-        LongSupplier clock = () -> reads[0]++ < 2 ? 0 : 1_000;
+        // Read 0 starts the budget, read 1 precedes the rule, read 2 the first occurrence.
+        LongSupplier clock = () -> reads[0]++ < 3 ? 0 : 1_000;
 
         MatchResult result = engine.match(request(URI, "a".repeat(100) + "never"), index -> true, 500, clock);
 
@@ -514,7 +541,7 @@ class RuleEngineTest {
     void aRuleCutShortByTheBudgetIsNotReportedAsMatched() {
         RuleEngine engine = engine(rule(1, uri("a").build(), uri("b").distance(0).within(1).build()));
         long[] reads = {0};
-        LongSupplier clock = () -> reads[0]++ < 1 ? 0 : 1_000;
+        LongSupplier clock = () -> reads[0]++ < 2 ? 0 : 1_000;
 
         MatchResult result = engine.match(request(URI, "aaaaab"), index -> true, 500, clock);
 

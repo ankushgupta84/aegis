@@ -222,7 +222,20 @@ MISS:
 
 Two effects spoil that run. First, the sample configuration rate-limits each client to 100 requests per second with a burst of 50, and the test sends 200 from one address, so Aegis answered 500 requests with 429. Measure with a copy of the configuration whose `firewall.rate_limit.enabled` is `false`.
 
-Second, benign POSTs were blocked with `"inspection_gaps":["time_budget_exceeded"]` and a WAF score of 0. The rate-limit fix and a longer warmup do not cure this. With the rate limit off, at 1000 requests per second for 20 s after a 15 s warmup, Aegis added 0.59 ms at p50 and 9.6 ms at p99, but blocked 454 benign requests, about 2%. Matching itself is cheap: the core ruleset scans a 64KB body in 0.6 ms. The `inspection_budget` (5ms) counts wall-clock time, however, and the JVM's garbage-collection pauses reached 5.2 ms in that run. One pause pushes every inspection in progress past its deadline, and `balanced` blocks on an overrun. Until the budget stops counting pauses, a kill test under `balanced` or `strict` reports these blocks as unexpected non-2xx responses, and production traffic sees them as false positives. `aegis_inspection_gaps_total` counts them. Setting `waf.on_budget_exceeded: pass` trades them for requests that pass partly inspected.
+The limiter also answered attacks with 429 before the WAF saw them, and the test counts only a 403 as a block, hence the 6 attacks reported as not blocked.
+
+With the rate limit off, at 1000 requests per second for 30 s after a 15 s warmup, on a 14-core i5-13600KF with the core ruleset, the test passes:
+
+```text
+responses:        200=29742 403=258
+attacks:          258 sent, 258 blocked as expected (403)
+other non-2xx:    0
+p50: direct 0.182 ms, via Aegis 0.863 ms, added 0.681 ms
+p99: direct 0.759 ms, via Aegis 10.295 ms, added 9.536 ms
+PASS
+```
+
+The margin at p99 is thin, and most of it is the prefilter scanning 64KB bodies. This is not yet the test `product.md` §8 defines: that needs the full ET Open file and 5,000 requests per second.
 
 ### Load tester flags
 
@@ -428,7 +441,7 @@ The same six keys are valid in the global `waf` section and in a route's `waf` b
 | `block_threshold` | integer >= 1 | 5 (all profiles) | A request whose block-mode hits total this score or more is blocked. |
 | `body_scan_limit` | size | `128KB` (all profiles) | How much of a request body is inspected. |
 | `on_body_over_limit` | `block`/`pass` | profile: block, pass, pass | Action when the body exceeds the scan limit. |
-| `inspection_budget` | duration | `5ms` (all profiles) | Longest inspection of one request may take. |
+| `inspection_budget` | duration | `5ms` (all profiles) | CPU time rule confirmation may spend on one request. The prefilter pass does not count. |
 | `on_budget_exceeded` | `block`/`pass` | profile: block, block, pass | Action when inspection runs out of budget. |
 | `on_engine_error` | `block`/`pass` | profile: block, block, pass | Action when the rule engine fails. |
 
@@ -574,7 +587,7 @@ A gap is a way inspection fell short, and each one is logged and counted:
 | Gap | Cause | Policy knob |
 |---|---|---|
 | `body_over_scan_limit` | Body longer than `body_scan_limit` (128KB by default); only the prefix is inspected | `on_body_over_limit` |
-| `time_budget_exceeded` | Inspection spent its `inspection_budget` (5ms by default) of wall-clock time; undecided rules count as not matched. A garbage-collection pause counts against the budget, so this gap also fires on benign requests (see Measuring overhead). | `on_budget_exceeded` |
+| `time_budget_exceeded` | Rule confirmation spent its `inspection_budget` (5ms by default) of the thread's CPU time; undecided rules count as not matched. The prefilter pass and garbage-collection pauses do not count. | `on_budget_exceeded` |
 | `engine_error` | The engine threw; no result for this request is trusted | `on_engine_error` |
 
 Each knob is `block` or `pass`. `strict` blocks on all three gaps, `balanced` passes an oversized body and blocks the other two, `easy` passes all three. `aegis explain config/aegis.yaml` prints the value in force.
@@ -1097,7 +1110,7 @@ Start with the request ID. Every refusal returns it in `X-Request-Id` and the bo
 | 405 `CONNECT is not supported` / 501 `WebSocket upgrade is not supported` | `CONNECT` is refused, and any `Upgrade` header (WebSocket, h2c) gets 501 | use plain HTTP/1.1 requests without `Upgrade` |
 | 403 with `Incident ID` | WAF block, deny list, or allow list | `decision` is `waf_blocked` or `firewall_denied`; for the WAF read `waf_hits` and `waf_score` against `block_threshold` |
 | 403 for everyone, `reason: not_allow_listed` | `firewall.allow` is non-empty and the client is outside it, often because the client IP is a proxy | `client_ip` vs `peer_ip` in the event; set `client_ip.trusted_proxies` |
-| 403 `waf_blocked` with no hits and `inspection_gaps` set | a gap is set to block: oversized body, 5ms budget, or engine error. A `time_budget_exceeded` gap with a WAF score of 0 is usually a garbage-collection pause, not a slow rule | profile defaults; `waf.on_body_over_limit`, `on_budget_exceeded`, `on_engine_error`; `engine_error` events |
+| 403 `waf_blocked` with no hits and `inspection_gaps` set | a gap is set to block: oversized body, 5ms budget, or engine error. A `time_budget_exceeded` gap means many candidate rules or many occurrences of one pattern; the rules in `waf_hits` matched before time ran out | profile defaults; `waf.on_body_over_limit`, `on_budget_exceeded`, `on_engine_error`; `engine_error` events |
 | Attack passes in a monitor-mode set | monitor hits score 0 | `waf_hits[].mode` is `monitor`; promote the set or rule to `block` |
 | 429 | rate-limit bucket empty (default 100 per second, burst 50, per /32 or /64) | `rate_limit` knobs; `client_ip` may be a shared proxy; an exemption can skip `rate_limit` |
 | 404 with `Incident ID` | no route matches the host and path (first match in file order; dot segments are resolved first) | `route`, `host`, `target` in the event; `routes[].host` and `path_prefix` |

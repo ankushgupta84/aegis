@@ -73,6 +73,12 @@ Product tenets (`product.md` §4) drive these design tenets:
 
 **Safety.** Linear-time regex, not backtracking, so hostile input cannot cause ReDoS. A per-request time budget applies as well (§7).
 
+**What the budget measures.** The budget bounds rule confirmation, in the inspecting thread's CPU time. The prefilter runs before the budget starts.
+- *Why confirmation only:* the prefilter makes one pass per view, linear in request size and capped by the body scan limit, so an attacker cannot amplify it. Confirmation is where crafted input multiplies work (occurrences times candidate rules), and that is what a budget must stop. On a 64 KB body the prefilter alone took 1 to 5 ms under load, so a budget that counted it blocked benign uploads.
+- *Why CPU time:* wall time also counts garbage-collection pauses and preemption, which the request did not cause. One 5 ms pause pushed every inspection in progress past its deadline. A stopped thread consumes no CPU.
+- *Cost:* a CPU-clock read costs about 140 ns against 11 ns for wall time, paid once per candidate rule and occurrence, never per byte. A JVM that cannot measure thread CPU time refuses to start; there is no wall-clock fallback.
+- *Rejected:* raising the default budget (it would have to grow with the scan limit, and would loosen the bound on confirmation); passing on overrun in `balanced` (it lets an attacker who can force an overrun skip inspection).
+
 **Parity.** A traffic corpus replayed through real Suricata and Aegis, with alerts diffed, proves the engine. Suricata's own engine analysis output checks the parser. A target Suricata keyword version is pinned, because ET publishes rule files per version.
 
 **Ingress coverage.** ET is strongest for egress and command-and-control, so Aegis ships `aegis-core.rules`: web-attack rules written by us in Suricata syntax, each with `metadata: score N`, enabled in block mode. *Why:* without it no decided ruleset blocks SQL injection, XSS, or path traversal, and the acceptance criteria cannot be met. *Rejected for now:* a CRS (SecLang) importer, a second rule language and engine semantics to match. It stays open as a later addition.

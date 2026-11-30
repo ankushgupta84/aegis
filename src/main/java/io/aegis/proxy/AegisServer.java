@@ -15,6 +15,7 @@ import io.aegis.tls.CertificateEvent;
 import io.aegis.tls.ServerTls;
 import io.aegis.tls.UpstreamTlsContexts;
 import io.aegis.waf.RuleEngine;
+import io.aegis.waf.ThreadCpuClock;
 import io.aegis.waf.Waf;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.Channel;
@@ -154,9 +155,10 @@ public final class AegisServer implements AutoCloseable {
     }
 
     private static Routes buildRoutes(AegisConfig config, RuleEngine engine, Transport transport, Telemetry telemetry) {
+        ThreadCpuClock inspectionClock = inspectionClock();
         List<Route> routes = new ArrayList<>();
         for (RoutePolicy policy : config.routes()) {
-            Waf waf = new Waf(engine, policy.waf(), System::nanoTime, error -> telemetry.events().write(
+            Waf waf = new Waf(engine, policy.waf(), inspectionClock, error -> telemetry.events().write(
                     Event.of("engine_error")
                             .with("route", policy.name())
                             .with("exception", error.getClass().getName())
@@ -168,6 +170,15 @@ public final class AegisServer implements AutoCloseable {
             routes.add(new Route(policy, waf, balancer, new UpstreamClient(transport, policy.upstream(), tls)));
         }
         return new Routes(routes);
+    }
+
+    /** The inspection budget counts the request's own CPU time, so a GC pause cannot exhaust it. */
+    private static ThreadCpuClock inspectionClock() {
+        try {
+            return ThreadCpuClock.create();
+        } catch (IllegalStateException e) {
+            throw new StartupException(e.getMessage(), e);
+        }
     }
 
     private static void reportRuleSet(RuleSet set, Telemetry telemetry) {

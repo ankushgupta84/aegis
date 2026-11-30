@@ -33,7 +33,9 @@ class WafTest {
     private static final RequestBuffers ATTACK = request(RuleBuffer.HTTP_URI, "aaa bbb");
 
     private final long[] now = {0};
-    private final LongSupplier clock = () -> now[0];
+    /** How far the clock moves on every read; 0 holds it still. */
+    private final long[] tick = {0};
+    private final LongSupplier clock = () -> now[0] += tick[0];
     private final List<RuntimeException> engineErrors = new ArrayList<>();
 
     private static InetAddress address(String literal) {
@@ -267,15 +269,12 @@ class WafTest {
     @Test
     void aBlownBudgetIsRecordedAndBlocksOnlyWhenItsKnobSaysBlock() {
         RuleEngine engine = twoRuleEngine();
-        RequestBuffers slow = buffer -> {
-            now[0] += Duration.ofMillis(6).toNanos();
-            return "aaa bbb";
-        };
+        tick[0] = Duration.ofMillis(6).toNanos();
         WafPolicy passing = policy(passingKnobs(), Map.of("web", RuleMode.MONITOR), List.of());
         WafPolicy blocking = policy(knobs(FailAction.PASS, FailAction.BLOCK, FailAction.PASS), Map.of("web", RuleMode.MONITOR), List.of());
 
-        WafVerdict passed = waf(engine, passing).evaluate(slow, OUTSIDE, false);
-        WafVerdict blocked = waf(engine, blocking).evaluate(slow, OUTSIDE, false);
+        WafVerdict passed = waf(engine, passing).evaluate(ATTACK, OUTSIDE, false);
+        WafVerdict blocked = waf(engine, blocking).evaluate(ATTACK, OUTSIDE, false);
 
         assertThat(passed.gaps()).containsExactly(InspectionGap.TIME_BUDGET_EXCEEDED);
         assertThat(passed.blocked()).isFalse();
@@ -284,15 +283,14 @@ class WafTest {
     }
 
     @Test
-    void theDeadlineIsNowPlusTheInspectionBudget() {
+    void timeSpentReadingTheRequestIsNotChargedToTheBudget() {
         RuleEngine engine = twoRuleEngine();
-        now[0] = 1_000_000_000L;
-        RequestBuffers fiveMillisecondsIn = buffer -> {
-            now[0] += Duration.ofMillis(5).toNanos();
+        RequestBuffers slowToRead = buffer -> {
+            now[0] += Duration.ofMillis(50).toNanos();
             return "aaa bbb";
         };
 
-        WafVerdict verdict = waf(engine, blockingPolicy()).evaluate(fiveMillisecondsIn, OUTSIDE, false);
+        WafVerdict verdict = waf(engine, blockingPolicy()).evaluate(slowToRead, OUTSIDE, false);
 
         assertThat(verdict.gaps()).isEmpty();
         assertThat(verdict.hits()).hasSize(2);
