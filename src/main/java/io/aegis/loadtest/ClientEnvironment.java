@@ -26,6 +26,7 @@ final class ClientEnvironment {
     private final int port;
     private final String hostHeader;
     private final byte[] bodyFiller;
+    private final String bodyContentType;
 
     private ClientEnvironment(Bootstrap bootstrap, SslContext ssl, LoadTestOptions options) {
         this.bootstrap = bootstrap;
@@ -33,9 +34,15 @@ final class ClientEnvironment {
         this.host = options.url().getHost();
         this.port = options.port();
         this.hostHeader = options.hostHeader();
-        this.bodyFiller = new byte[options.bodyMaxBytes()];
-        // Benign text, so the body itself never trips a WAF rule.
-        Arrays.fill(bodyFiller, (byte) 'a');
+        // Benign either way, so the body itself never trips a WAF rule. Each POST sends a prefix.
+        if (options.bodyKind() == LoadTestOptions.BodyKind.TEXT) {
+            this.bodyFiller = BenignText.generate(options.bodyMaxBytes(), options.seed());
+            this.bodyContentType = "application/x-www-form-urlencoded";
+        } else {
+            this.bodyContentType = "application/octet-stream";
+            this.bodyFiller = new byte[options.bodyMaxBytes()];
+            Arrays.fill(bodyFiller, (byte) 'a');
+        }
     }
 
     static ClientEnvironment create(LoadTestOptions options, Transport transport, EventLoopGroup group)
@@ -57,6 +64,10 @@ final class ClientEnvironment {
     /** Read-only bytes that every POST body is cut from. */
     byte[] bodyFiller() {
         return bodyFiller;
+    }
+
+    String bodyContentType() {
+        return bodyContentType;
     }
 
     /** Opens a connection whose responses go to {@code handler}. */

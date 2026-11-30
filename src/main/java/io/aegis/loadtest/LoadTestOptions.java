@@ -18,6 +18,7 @@ import java.util.Set;
  * @param postShare         fraction of requests that are POSTs
  * @param bodyMinBytes      smallest POST body
  * @param bodyMaxBytes      largest POST body
+ * @param bodyKind          what a POST body holds
  * @param attackShare       fraction of requests that carry an attack payload
  * @param hostHeader        value of the Host header
  * @param tlsTrust          PEM file of certificates to trust for https, or empty for the JVM default
@@ -36,6 +37,7 @@ public record LoadTestOptions(
         double postShare,
         int bodyMinBytes,
         int bodyMaxBytes,
+        BodyKind bodyKind,
         double attackShare,
         String hostHeader,
         Optional<Path> tlsTrust,
@@ -60,6 +62,10 @@ public record LoadTestOptions(
               --post-share F             fraction of POST requests (default 0.30)
               --body-min S               smallest POST body, e.g. 1KB (default 1KB)
               --body-max S               largest POST body, e.g. 64KB (default 64KB)
+              --body KIND                text: benign form-encoded text, which runs the WAF's
+                                         regular expressions as real traffic does; filler: one
+                                         repeated byte, which exercises only its prefilter
+                                         (default text)
               --attack-share F           fraction of requests carrying an attack payload (default 0.01)
               --host-header NAME         Host header (default: host and port of --url)
               --tls-trust FILE           PEM CA bundle or server certificate to trust for https
@@ -75,7 +81,7 @@ public record LoadTestOptions(
 
     private static final Set<String> FLAGS = Set.of(
             "--url", "--rate", "--duration", "--warmup", "--connections", "--new-connection-share",
-            "--post-share", "--body-min", "--body-max", "--attack-share", "--host-header",
+            "--post-share", "--body-min", "--body-max", "--body", "--attack-share", "--host-header",
             "--tls-trust", "--timeout", "--label", "--seed", "--json");
 
     public LoadTestOptions {
@@ -115,6 +121,7 @@ public record LoadTestOptions(
                 Units.parseShare("--post-share", flags.get("--post-share", "0.30")),
                 Units.parseSizeBytes("--body-min", flags.get("--body-min", "1KB")),
                 Units.parseSizeBytes("--body-max", flags.get("--body-max", "64KB")),
+                BodyKind.parse(flags.get("--body", "text")),
                 Units.parseShare("--attack-share", flags.get("--attack-share", "0.01")),
                 flags.get("--host-header").orElse(url.getAuthority()),
                 flags.get("--tls-trust").map(Path::of),
@@ -143,6 +150,19 @@ public record LoadTestOptions(
         String path = url.getRawPath();
         if (url.getRawQuery() != null || !(path == null || path.isEmpty() || path.equals("/"))) {
             throw new UsageException("--url takes only scheme, host and port; the request mix picks the paths");
+        }
+    }
+
+    /** What a POST body holds. */
+    public enum BodyKind {
+        TEXT, FILLER;
+
+        static BodyKind parse(String text) {
+            return switch (text) {
+                case "text" -> TEXT;
+                case "filler" -> FILLER;
+                default -> throw new UsageException("--body must be text or filler, not '" + text + "'");
+            };
         }
     }
 }

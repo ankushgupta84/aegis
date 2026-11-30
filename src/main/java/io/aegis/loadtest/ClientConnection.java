@@ -85,7 +85,7 @@ final class ClientConnection {
                 .set(HttpHeaderNames.HOST, environment.hostHeader())
                 .set(HttpHeaderNames.USER_AGENT, "aegis-loadtest");
         if (spec.post()) {
-            request.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/octet-stream");
+            request.headers().set(HttpHeaderNames.CONTENT_TYPE, environment.bodyContentType());
             HttpUtil.setContentLength(request, spec.bodyBytes());
         }
         return request;
