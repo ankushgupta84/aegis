@@ -13,19 +13,4 @@ final class Ascii {
     static char toLower(char c) {
         return c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c;
     }
-
-    static String toLower(String text) {
-        int i = 0;
-        while (i < text.length() && !(text.charAt(i) >= 'A' && text.charAt(i) <= 'Z')) {
-            i++;
-        }
-        if (i == text.length()) {
-            return text;
-        }
-        StringBuilder folded = new StringBuilder(text);
-        for (; i < folded.length(); i++) {
-            folded.setCharAt(i, toLower(folded.charAt(i)));
-        }
-        return folded.toString();
-    }
 }

@@ -40,14 +40,17 @@ public final class LazyDfa {
     private final int[] representative;
     private final ConcurrentHashMap<Key, State> states = new ConcurrentHashMap<>();
     private final State initial;
-    /** Returned by a transition when the match ended just before the byte. */
+    /**
+     * Stands for every state from which the text matches whatever follows: one shared object, so
+     * the scan tests for a match with a reference compare instead of a field load per byte.
+     */
     private final State matched;
 
     private LazyDfa(Program program) {
         this.program = program;
         this.classOf = new int[256];
         this.representative = byteClasses(program, classOf);
-        this.matched = new State(new int[0], 0, true, true, 0);
+        this.matched = new State(new int[0], 0, true, 0);
         this.initial = build(seeds(program.start()), Context.BEGIN_TEXT);
     }
 
@@ -64,12 +67,13 @@ public final class LazyDfa {
     }
 
     /** Searches {@code text} from {@code from} to its end, treating {@code from} as the start of the text. */
-    public Answer search(CharSequence text, int from) {
+    public Answer search(String text, int from) {
         State state = initial;
-        if (state.matched) {
+        if (state == matched) {
             return Answer.MATCH;
         }
-        for (int i = from; i < text.length(); i++) {
+        int length = text.length();
+        for (int i = from; i < length; i++) {
             char c = text.charAt(i);
             if (c > 0xFF) {
                 return Answer.UNKNOWN;
@@ -83,7 +87,7 @@ public final class LazyDfa {
                 }
                 state.next[byteClass] = next;
             }
-            if (next.matched) {
+            if (next == matched) {
                 return Answer.MATCH;
             }
             state = next;
@@ -157,8 +161,11 @@ public final class LazyDfa {
     private State build(BitSet seeds, Context context) {
         BitSet kernel = new BitSet(program.size());
         boolean reachesMatch = closeOverPast(seeds, context, kernel);
+        if (reachesMatch) {
+            return matched;
+        }
         int[] pcs = kernel.stream().toArray();
-        Key key = new Key(pcs, context.bits, reachesMatch);
+        Key key = new Key(pcs, context.bits);
         State existing = states.get(key);
         if (existing != null) {
             return existing;
@@ -166,8 +173,8 @@ public final class LazyDfa {
         if (states.size() >= MAX_STATES) {
             return null;
         }
-        boolean matchesAtEnd = reachesMatch || resolve(pcs, context.atEnd(), new ArrayList<>());
-        return states.computeIfAbsent(key, k -> new State(pcs, context.bits, reachesMatch, matchesAtEnd, representative.length));
+        boolean matchesAtEnd = resolve(pcs, context.atEnd(), new ArrayList<>());
+        return states.computeIfAbsent(key, k -> new State(pcs, context.bits, matchesAtEnd, representative.length));
     }
 
     /**
@@ -257,32 +264,28 @@ public final class LazyDfa {
     private static final class State {
         final int[] kernel;
         final Context context;
-        /** The match was reached on building this state: the text matches whatever follows. */
-        final boolean matched;
         /** The text matches if it ends in this state. */
         final boolean matchesAtEnd;
         /** Indexed by byte class; null until first taken. Written racily, see the class comment. */
         final State[] next;
 
-        State(int[] kernel, int contextBits, boolean matched, boolean matchesAtEnd, int classCount) {
+        State(int[] kernel, int contextBits, boolean matchesAtEnd, int classCount) {
             this.kernel = kernel;
             this.context = Context.of(contextBits);
-            this.matched = matched;
             this.matchesAtEnd = matchesAtEnd;
             this.next = new State[classCount];
         }
     }
 
-    private record Key(int[] kernel, int contextBits, boolean matched) {
+    private record Key(int[] kernel, int contextBits) {
         @Override
         public boolean equals(Object other) {
-            return other instanceof Key key && contextBits == key.contextBits && matched == key.matched
-                    && Arrays.equals(kernel, key.kernel);
+            return other instanceof Key key && contextBits == key.contextBits && Arrays.equals(kernel, key.kernel);
         }
 
         @Override
         public int hashCode() {
-            return 31 * (31 * Arrays.hashCode(kernel) + contextBits) + (matched ? 1 : 0);
+            return 31 * Arrays.hashCode(kernel) + contextBits;
         }
     }
 

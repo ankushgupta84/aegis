@@ -94,4 +94,50 @@ class ViewTransformsTest {
         assertThat(ViewTransforms.apply(text, List.of(COMPRESS_WHITESPACE))).isSameAs(text);
         assertThat(ViewTransforms.apply(text, List.of(STRIP_WHITESPACE))).isSameAs(text);
     }
+
+    @Test
+    void eachTransformAgreesWithACharByCharReferenceOnRandomBytes() {
+        java.util.Random random = new java.util.Random(11);
+        String alphabet = "%+ \t\n\r\u000b\u000caAzZ09fFgG\u00c9\u00ff\u0000";
+        for (int n = 0; n < 20_000; n++) {
+            StringBuilder text = new StringBuilder();
+            int length = random.nextInt(12);
+            for (int i = 0; i < length; i++) {
+                text.append(random.nextBoolean() ? alphabet.charAt(random.nextInt(alphabet.length())) : (char) random.nextInt(256));
+            }
+            String input = text.toString();
+            assertThat(ViewTransforms.apply(input, List.of(URL_DECODE))).as(input).isEqualTo(referenceUrlDecode(input));
+            assertThat(ViewTransforms.apply(input, List.of(TO_LOWERCASE))).as(input).isEqualTo(referenceLower(input));
+            assertThat(ViewTransforms.apply(input, List.of(STRIP_WHITESPACE))).as(input).isEqualTo(input.replaceAll("[ \\t\\n\\u000b\\f\\r]", ""));
+            assertThat(ViewTransforms.apply(input, List.of(COMPRESS_WHITESPACE))).as(input).isEqualTo(input.replaceAll("[ \\t\\n\\u000b\\f\\r]+", " "));
+        }
+    }
+
+    private static String referenceUrlDecode(String text) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '+') {
+                out.append(' ');
+            } else if (c == '%' && i + 2 < text.length() && hex(text.charAt(i + 1)) >= 0 && hex(text.charAt(i + 2)) >= 0) {
+                out.append((char) (hex(text.charAt(i + 1)) * 16 + hex(text.charAt(i + 2))));
+                i += 2;
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    private static int hex(char c) {
+        return Character.digit(c, 16) >= 0 && c < 128 ? Character.digit(c, 16) : -1;
+    }
+
+    private static String referenceLower(String text) {
+        StringBuilder out = new StringBuilder();
+        for (char c : text.toCharArray()) {
+            out.append(c >= 'A' && c <= 'Z' ? (char) (c + 32) : c);
+        }
+        return out.toString();
+    }
 }
