@@ -67,6 +67,13 @@ class ParsedRequestTest {
     }
 
     @Test
+    void headerNamesBufferIsLaidOutAsSuricataLaysItOut() {
+        ParsedRequest r = request("/", List.of(h("Host", "x"), h("user-Agent", "y"), h("A", "1"), h("A", "2")));
+        assertThat(r.get(RuleBuffer.HTTP_HEADER_NAMES)).isEqualTo("\r\nHost\r\nuser-Agent\r\nA\r\nA\r\n\r\n");
+        assertThat(request("/", List.of()).get(RuleBuffer.HTTP_HEADER_NAMES)).isEqualTo("\r\n\r\n");
+    }
+
+    @Test
     void hostIsLowercasedWithoutPort() {
         assertThat(request("/", List.of(h("Host", "Example.COM:8080"))).host()).isEqualTo("example.com");
         assertThat(request("/", List.of(h("host", "example.com"))).get(RuleBuffer.HTTP_HOST))

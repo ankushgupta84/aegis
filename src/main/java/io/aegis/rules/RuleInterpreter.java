@@ -81,7 +81,7 @@ final class RuleInterpreter {
             return skipped(RuleStatus.UNSUPPORTED, firstRejection.getMessage());
         }
         if (conditions.isEmpty()) {
-            return skipped(RuleStatus.UNSUPPORTED, "no inspectable condition: the rule has no content or pcre");
+            return skipped(RuleStatus.UNSUPPORTED, "no inspectable condition: the rule has no content, pcre, bsize or urilen");
         }
         return activeRule();
     }
@@ -117,6 +117,8 @@ final class RuleInterpreter {
             case "distance" -> contentFor(option).distance(number(option));
             case "within" -> contentFor(option).within(number(option));
             case "flow" -> checkFlow(option);
+            case "bsize" -> addBufferSize(option);
+            case "urilen" -> addUriLength(option);
             default -> applyBufferKeyword(option);
         }
     }
@@ -161,6 +163,46 @@ final class RuleInterpreter {
             throw Rejection.syntax("'" + transform.keyword() + "' needs a buffer before it");
         }
         transforms.add(transform);
+    }
+
+    /** {@code bsize}: the length of the sticky buffer, after its transforms. */
+    private void addBufferSize(RuleOption option) {
+        if (stickyBuffer == null) {
+            throw stickyBufferUnknown ? Rejection.because("'bsize' follows a buffer Aegis does not support")
+                    : Rejection.syntax("'bsize' needs a sticky buffer before it");
+        }
+        if (stickyBuffer == RuleBuffer.HTTP_REQUEST_BODY) {
+            // Rules see the body only up to the scan limit, so its length could be the limit's, not the body's.
+            throw Rejection.because("'bsize' on http.request_body is not supported: rules see only the scanned prefix");
+        }
+        conditions.add(new SizeMatch(stickyBuffer, List.copyOf(transforms), sizeTest(option, Long.MAX_VALUE)));
+    }
+
+    /** {@code urilen:<test>[,norm|,raw]}: the length of the normalized URI, or of the raw one. */
+    private void addUriLength(RuleOption option) {
+        String[] parts = option.requireValue().split(",", -1);
+        if (parts.length > 2) {
+            throw Rejection.syntax("'urilen' takes a size test and at most one of norm or raw");
+        }
+        String form = parts.length == 2 ? parts[1].strip() : "norm";
+        RuleBuffer buffer = switch (form) {
+            case "norm" -> RuleBuffer.HTTP_URI;
+            case "raw" -> RuleBuffer.HTTP_URI_RAW;
+            default -> throw Rejection.syntax("'urilen' option '" + form + "' is neither norm nor raw");
+        };
+        conditions.add(new SizeMatch(buffer, List.of(), sizeTest(option, parts[0], 65_535)));
+    }
+
+    private static SizeTest sizeTest(RuleOption option, long max) {
+        return sizeTest(option, option.requireValue(), max);
+    }
+
+    private static SizeTest sizeTest(RuleOption option, String text, long max) {
+        try {
+            return SizeTest.parse(text, max);
+        } catch (IllegalArgumentException e) {
+            throw Rejection.syntax("'" + option.name() + "': " + e.getMessage());
+        }
     }
 
     private void startContent(RuleOption option) {

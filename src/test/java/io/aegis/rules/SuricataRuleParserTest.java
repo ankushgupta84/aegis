@@ -459,7 +459,7 @@ class SuricataRuleParserTest {
     @Test
     void content_after_an_unknown_buffer_keyword_is_not_mistaken_for_raw_payload() {
         assertUnsupported("http.stat_code; content:\"200\"; sid:1;", "http.stat_code");
-        assertUnsupported("http.header_names; content:\"a\"; sid:1;", "http.header_names");
+        assertUnsupported("http.accept; content:\"a\"; sid:1;", "http.accept");
         assertUnsupported("some.future.buffer; content:\"a\"; sid:1;", "some.future.buffer");
     }
 
@@ -469,7 +469,7 @@ class SuricataRuleParserTest {
     void every_unsupported_keyword_is_named_in_the_reason() {
         for (String keyword : List.of("flowbits:set,x", "xbits:set,x,track ip_src", "threshold:type limit, track by_src, count 1, seconds 60",
                 "detection_filter:track by_src, count 5, seconds 1", "byte_test:4,>,1,0", "byte_jump:2,0", "byte_extract:1,0,v",
-                "isdataat:10", "dsize:>10", "urilen:>5", "bsize:>5", "lua:x.lua", "http.header_names", "http.accept",
+                "isdataat:10", "dsize:>10", "lua:x.lua", "http.accept",
                 "http.referer", "tag:session,5,packets", "app-layer-protocol:http", "noalert", "rawbytes")) {
             String name = keyword.split("[:;]")[0];
             assertUnsupported(keyword + "; http.uri; content:\"a\"; sid:1;", "uses keyword '" + name + "', which Aegis does not support");
@@ -592,5 +592,71 @@ class SuricataRuleParserTest {
     void offset_values_are_stored_as_optional_ints() {
         ContentMatch match = content(active("http.uri; content:\"a\"; offset:0; sid:1;"), 0);
         assertThat(match.offset()).isEqualTo(OptionalInt.of(0));
+    }
+
+    // ---- bsize, urilen, http.header_names ------------------------------------
+
+    private static SizeMatch size(SuricataRule rule, int index) {
+        return (SizeMatch) rule.conditions().get(index);
+    }
+
+    @Test
+    void urilen_measures_the_normalized_uri_unless_raw_is_named() {
+        assertThat(size(active("urilen:<10; sid:1;"), 0))
+                .isEqualTo(new SizeMatch(RuleBuffer.HTTP_URI, List.of(), SizeTest.parse("<10", 65_535)));
+        assertThat(size(active("urilen:5<>9,norm; sid:1;"), 0).buffer()).isEqualTo(RuleBuffer.HTTP_URI);
+        assertThat(size(active("urilen: > 80 , raw; sid:1;"), 0).buffer()).isEqualTo(RuleBuffer.HTTP_URI_RAW);
+    }
+
+    @Test
+    void urilen_does_not_change_the_sticky_buffer_of_what_follows() {
+        SuricataRule rule = active("http.user_agent; urilen:>3; content:\"curl\"; sid:1;");
+        assertThat(size(rule, 0).buffer()).isEqualTo(RuleBuffer.HTTP_URI);
+        assertThat(content(rule, 1).buffer()).isEqualTo(RuleBuffer.HTTP_USER_AGENT);
+    }
+
+    @Test
+    void bsize_measures_the_sticky_buffer_after_its_transforms() {
+        SuricataRule rule = active("http.uri; to_lowercase; strip_whitespace; content:\"/a\"; bsize:>4; sid:1;");
+        assertThat(size(rule, 0)).isEqualTo(new SizeMatch(RuleBuffer.HTTP_URI,
+                List.of(Transform.TO_LOWERCASE, Transform.STRIP_WHITESPACE), SizeTest.parse(">4", Long.MAX_VALUE)));
+        assertThat(content(rule, 1).pattern()).isEqualTo("/a");
+    }
+
+    @Test
+    void a_content_modifier_after_bsize_still_applies_to_its_content() {
+        SuricataRule rule = active("http.method; content:\"get\"; bsize:3; nocase; sid:1;");
+        assertThat(content(rule, 1).nocase()).isTrue();
+    }
+
+    @Test
+    void bsize_without_a_sticky_buffer_is_unsupported() {
+        assertUnsupported("content:\"x\"; http_uri; bsize:3; sid:1;", "'bsize' needs a sticky buffer");
+    }
+
+    @Test
+    void bsize_on_the_body_is_unsupported_because_only_a_prefix_is_scanned() {
+        assertUnsupported("http.request_body; content:\"x\"; bsize:>3; sid:1;", "scanned prefix");
+    }
+
+    @Test
+    void bsize_after_an_unsupported_buffer_reports_the_buffer() {
+        assertUnsupported("http.stat_code; content:\"200\"; bsize:3; sid:1;", "inspects responses");
+    }
+
+    @Test
+    void a_malformed_size_makes_the_rule_unsupported() {
+        assertUnsupported("http.uri; bsize:0x10; sid:1;", "'bsize'");
+        assertUnsupported("urilen:5<>6; sid:1;", "'urilen'");
+        assertUnsupported("urilen:5,both; sid:1;", "neither norm nor raw");
+        assertUnsupported("urilen:70000; sid:1;", "exceeds 65535");
+        assertUnsupported("urilen:5,raw,norm; sid:1;", "at most one");
+    }
+
+    @Test
+    void http_header_names_is_a_sticky_buffer() {
+        SuricataRule rule = active("http.header_names; content:\"|0d 0a|Host|0d 0a 0d 0a|\"; sid:1;");
+        assertThat(content(rule, 0).buffer()).isEqualTo(RuleBuffer.HTTP_HEADER_NAMES);
+        assertThat(content(rule, 0).pattern()).isEqualTo("\r\nHost\r\n\r\n");
     }
 }

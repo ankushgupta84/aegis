@@ -740,9 +740,10 @@ Unsupported reasons the code produces:
 - A modifier with no `content` directly before it, a sticky transform with no buffer before it, or a content naming its buffer twice.
 - A `content` that is empty, unquoted, uses an escape other than `\\ \" \; \: \|`, or holds a non-ASCII character (write `|hex|` instead).
 - A bad `sid`, `rev` or `priority`, a bad `score` or `signature_severity`, an unknown header action or direction, and a header that is not seven fields plus parenthesised options.
-- No `content` or `pcre` at all.
+- A `bsize` or `urilen` value outside Suricata's integer syntax, or one that always or never holds; `bsize` with no sticky buffer, or on `http.request_body`.
+- No `content`, `pcre`, `bsize` or `urilen` at all.
 
-The Rule engine section of `docs/lld-in-progress.md` records a measurement on ET Open for Suricata 7 (51,697 rules, November 2026): 13,564 active, 29,012 not applicable, 9,121 unsupported.
+The Rule engine section of `docs/lld-in-progress.md` records a measurement on ET Open for Suricata 7 (51,814 rules, November 2026): 17,291 active, 29,092 not applicable, 5,431 unsupported.
 
 ### Supported keywords
 
@@ -768,6 +769,7 @@ Only keywords named here are supported. Every other keyword makes the rule unsup
 | `http.uri` | `http_uri` | Target, percent-decoded once, repeated slashes collapsed, dot segments kept |
 | `http.uri.raw` | `http_raw_uri` | Target exactly as sent |
 | `http.header` | `http_header` | All headers as `Name: value\r\n` lines, in order sent |
+| `http.header_names` | none | `\r\n`, then each header name followed by `\r\n` in the order and case sent, then one more `\r\n`: `\r\nHost\r\nAccept\r\n\r\n` |
 | `http.host` | `http_host` | Host header, lowercased, without the port |
 | `http.user_agent` | `http_user_agent` | User-Agent value |
 | `http.cookie` | `http_cookie` | Cookie value |
@@ -810,9 +812,20 @@ A negated content holds when the pattern is absent from its window. It never ser
 
 Any other flag makes the rule unsupported. The expression must compile on the RE2/J engine.
 
+**Sizes.** `bsize` tests the length of the sticky buffer before it, after that buffer's transforms. `urilen` tests the length of `http.uri`, or of `http.uri.raw` with `,raw` (`,norm`, the default, names `http.uri`); it does not change the sticky buffer. Neither reads or moves a match position, so either may stand anywhere among the conditions.
+
+| Form | Holds when the length is |
+|---|---|
+| `N`, `=N` | N |
+| `!N`, `!=N` | anything but N |
+| `<N`, `<=N`, `>N`, `>=N` | below, at most, above, at least N |
+| `A<>B`, `A-B` | strictly between A and B: `5<>10` holds for 6 to 9 |
+
+Numbers are decimal; spaces may surround each part. The grammar is Suricata 7's parser, which differs from its manual in one place: the manual calls `bsize` ranges inclusive, but the code Suricata runs treats them as exclusive, and so does Aegis. A test that always or never holds (`<0`, `>=0`, a range with nothing inside, a `urilen` above 65,535) makes the rule unsupported, as it makes Suricata reject it. `bsize` on `http.request_body` is unsupported: rules see the body only up to the scan limit, so its length there could be the limit's.
+
 **flow.** The settings `to_server`, `from_client`, `established`, `stateless`, `only_stream` and `no_stream` are accepted and have no effect. `to_client` and `from_server` make the rule unsupported (responses); any other setting also does.
 
-**Named as unsupported.** The code and its tests name these as rejected keywords: `flowbits`, `xbits`, `threshold`, `detection_filter`, `byte_test`, `byte_jump`, `byte_extract`, `isdataat`, `dsize`, `urilen`, `bsize`, `lua`, `http.header_names`, `http.accept`, `http.referer`, `tag`, `app-layer-protocol`, `noalert`, `rawbytes`. Response buffers are rejected as response inspection: `http.stat_code`, `http.stat_msg`, `http.response_body`, `http.response_line`, `http.server`, `http.location`, `file.data`, `file_data`, and the modifiers `http_stat_code`, `http_stat_msg`, `http_server_body`. Every other unlisted keyword is rejected the same way.
+**Named as unsupported.** The code and its tests name these as rejected keywords: `flowbits`, `xbits`, `threshold`, `detection_filter`, `byte_test`, `byte_jump`, `byte_extract`, `isdataat`, `dsize`, `lua`, `http.accept`, `http.referer`, `tag`, `app-layer-protocol`, `noalert`, `rawbytes`. Response buffers are rejected as response inspection: `http.stat_code`, `http.stat_msg`, `http.response_body`, `http.response_line`, `http.server`, `http.location`, `file.data`, `file_data`, and the modifiers `http_stat_code`, `http_stat_msg`, `http_server_body`. Every other unlisted keyword is rejected the same way.
 
 ### Writing your own rule
 

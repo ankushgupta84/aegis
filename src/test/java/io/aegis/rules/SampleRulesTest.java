@@ -53,9 +53,9 @@ class SampleRulesTest {
     @Test
     void file_is_accepted_whole_and_every_rule_line_yields_one_result() {
         assertThat(set.rules()).hasSize(70);
-        assertThat(set.count(RuleStatus.ACTIVE)).isEqualTo(29);
+        assertThat(set.count(RuleStatus.ACTIVE)).isEqualTo(32);
         assertThat(set.count(RuleStatus.NOT_APPLICABLE)).isEqualTo(10);
-        assertThat(set.count(RuleStatus.UNSUPPORTED)).isEqualTo(31);
+        assertThat(set.count(RuleStatus.UNSUPPORTED)).isEqualTo(28);
     }
 
     @Test
@@ -237,11 +237,23 @@ class SampleRulesTest {
 
     @Test
     void rules_with_unsupported_keywords_name_the_keyword() {
+        // null: a keyword Aegis now supports; its rule is checked below.
         String[] keywords = {"flowbits", "threshold", "detection_filter", "byte_test", "byte_jump", "byte_extract",
-                "isdataat", "urilen", "bsize", "dsize", "xbits", "lua", "http.header_names", "http.accept", "http.referer"};
+                "isdataat", null, null, "dsize", "xbits", "lua", null, "http.accept", "http.referer"};
         for (int i = 0; i < keywords.length; i++) {
-            assertUnsupported(9000060 + i, "'" + keywords[i] + "'");
+            if (keywords[i] != null) {
+                assertUnsupported(9000060 + i, "'" + keywords[i] + "'");
+            }
         }
+    }
+
+    @Test
+    void size_and_header_name_rules_are_active() {
+        assertThat(conditions(9000067).get(0)).isEqualTo(
+                new SizeMatch(RuleBuffer.HTTP_URI, List.of(), SizeTest.parse(">200", 65_535)));
+        assertThat(conditions(9000068).get(0)).isEqualTo(
+                new SizeMatch(RuleBuffer.HTTP_URI, List.of(), SizeTest.parse(">500", Long.MAX_VALUE)));
+        assertThat(conditions(9000072).get(0).buffer()).isEqualTo(RuleBuffer.HTTP_HEADER_NAMES);
     }
 
     @Test

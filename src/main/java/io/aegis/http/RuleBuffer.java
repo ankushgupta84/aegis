@@ -23,6 +23,13 @@ public enum RuleBuffer {
     /** {@code http.header}: all headers as {@code Name: value\r\n} lines, in the order sent. */
     HTTP_HEADER("http.header", "http_header"),
 
+    /**
+     * {@code http.header_names}: the header names in the order sent, each followed by
+     * {@code \r\n}, after a leading {@code \r\n} and before a closing extra one, as Suricata
+     * lays it out: {@code \r\nHost\r\nAccept\r\n\r\n}.
+     */
+    HTTP_HEADER_NAMES("http.header_names", null),
+
     /** {@code http.host}: the Host header, lowercased, without the port. */
     HTTP_HOST("http.host", "http_host"),
 

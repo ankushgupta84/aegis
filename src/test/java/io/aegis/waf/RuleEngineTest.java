@@ -654,4 +654,74 @@ class RuleEngineTest {
             }
         }
     }
+
+    // ---- bsize, urilen, http.header_names ------------------------------------
+
+    private static RuleEngine engineOf(String... ruleTexts) {
+        StringBuilder file = new StringBuilder();
+        for (String text : ruleTexts) {
+            file.append("alert http any any -> any any (").append(text).append(")\n");
+        }
+        try {
+            RuleSet set = io.aegis.rules.SuricataRuleParser.parse("t", new java.io.StringReader(file.toString()));
+            assertThat(set.rules()).allMatch(r -> r.status() == RuleStatus.ACTIVE, "all rules active");
+            return RuleEngine.compile(List.of(set));
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    void urilenAloneMakesARuleThatIsCheckedOnEveryRequest() {
+        RuleEngine engine = engineOf("urilen:>10; sid:1;");
+
+        assertThat(engine.rulesWithoutPrefilter()).isEqualTo(1);
+        assertThat(matchUri(engine, "/0123456789")).containsExactly(0);
+        assertThat(matchUri(engine, "/012345678")).isEmpty();
+    }
+
+    @Test
+    void urilenReadsTheNormalizedOrRawUriAsAsked() {
+        RuleEngine engine = engineOf("urilen:3; sid:1;", "urilen:5,raw; sid:2;");
+        RequestBuffers request = requestOf(Map.of(URI, "/ab", RuleBuffer.HTTP_URI_RAW, "/%61b"));
+
+        assertThat(matched(engine, request)).containsExactly(0, 1);
+    }
+
+    @Test
+    void bsizeMeasuresTheViewAfterItsTransforms() {
+        RuleEngine engine = engineOf("http.uri; strip_whitespace; content:\"/a\"; bsize:3; sid:1;");
+
+        assertThat(matchUri(engine, "/a b")).containsExactly(0);
+        assertThat(matchUri(engine, "/a bc")).isEmpty();
+    }
+
+    @Test
+    void bsizeAndAContentOnTheSameBufferMustBothHold() {
+        RuleEngine engine = engineOf("http.method; content:\"PUT\"; bsize:3; sid:1;");
+
+        assertThat(matched(engine, request(RuleBuffer.HTTP_METHOD, "PUT"))).containsExactly(0);
+        assertThat(matched(engine, request(RuleBuffer.HTTP_METHOD, "PUTX"))).isEmpty();
+        assertThat(matched(engine, request(RuleBuffer.HTTP_METHOD, "GET"))).isEmpty();
+    }
+
+    @Test
+    void aSizeTestBetweenRelativeConditionsDoesNotMoveTheirPosition() {
+        RuleEngine engine = engineOf("http.uri; content:\"/a\"; bsize:>2; content:\"b\"; distance:0; within:1; sid:1;");
+
+        assertThat(matchUri(engine, "/ab")).containsExactly(0);
+        assertThat(matchUri(engine, "/axb")).isEmpty();
+    }
+
+    @Test
+    void headerNamesRulesMatchTheirOrder() {
+        RuleEngine engine = engineOf(
+                "http.header_names; content:\"|0d 0a|Host|0d 0a|User-Agent|0d 0a|\"; sid:1;",
+                "http.header_names; content:!\"|0d 0a|Accept|0d 0a|\"; content:\"|0d 0a|Host|0d 0a|\"; sid:2;");
+
+        assertThat(matched(engine, request(RuleBuffer.HTTP_HEADER_NAMES, "\r\nHost\r\nUser-Agent\r\n\r\n")))
+                .containsExactly(0, 1);
+        assertThat(matched(engine, request(RuleBuffer.HTTP_HEADER_NAMES, "\r\nUser-Agent\r\nHost\r\nAccept\r\n\r\n")))
+                .isEmpty();
+    }
 }

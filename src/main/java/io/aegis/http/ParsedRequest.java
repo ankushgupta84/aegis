@@ -159,6 +159,7 @@ public final class ParsedRequest implements RequestBuffers {
             case HTTP_URI -> UriNormalizer.normalize(rawTarget);
             case HTTP_URI_RAW -> rawTarget;
             case HTTP_HEADER -> headerLines();
+            case HTTP_HEADER_NAMES -> headerNames();
             case HTTP_HOST -> host();
             case HTTP_USER_AGENT -> header("User-Agent").orElse("");
             // Joined, so splitting a cookie across two headers cannot hide it from a rule.
@@ -167,6 +168,10 @@ public final class ParsedRequest implements RequestBuffers {
             case HTTP_REQUEST_BODY -> new String(scannedBody, StandardCharsets.ISO_8859_1);
             case HTTP_REQUEST_LINE -> method + ' ' + rawTarget + ' ' + httpVersion;
         };
+    }
+
+    private String headerNames() {
+        return headers.stream().map(h -> h.getKey() + "\r\n").collect(Collectors.joining("", "\r\n", "\r\n"));
     }
 
     private String headerLines() {
