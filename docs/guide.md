@@ -224,14 +224,14 @@ Two effects spoil that run. First, the sample configuration rate-limits each cli
 
 The limiter also answered attacks with 429 before the WAF saw them, and the test counts only a 403 as a block, hence the 6 attacks reported as not blocked.
 
-With the rate limit off, ET Open loaded in monitor mode beside the core ruleset (13,747 rules), and 5,000 requests per second for 30 s after a 20 s warmup, on a 14-core i5-13600KF, the test passes:
+With the rate limit off, ET Open loaded in monitor mode beside the core ruleset (18,042 rules in force), and 5,000 requests per second for 30 s after a 20 s warmup, on a 14-core i5-13600KF, the test passes:
 
 ```text
 responses:        200=148562 403=1438
 attacks:          1438 sent, 1438 blocked as expected (403)
 other non-2xx:    0
-p50: direct 0.080 ms, via Aegis 0.922 ms, added 0.842 ms
-p99: direct 0.178 ms, via Aegis 9.007 ms, added 8.829 ms
+p50: direct 0.078 ms, via Aegis 1.086 ms, added 1.008 ms
+p99: direct 1.302 ms, via Aegis 9.991 ms, added 8.689 ms
 PASS
 ```
 

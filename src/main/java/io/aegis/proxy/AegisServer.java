@@ -230,8 +230,9 @@ public final class AegisServer implements AutoCloseable {
             } catch (RuntimeException e) {
                 throw new ReloadException(e.getMessage(), e);
             }
-            pipeline.swap(built).retire();
+            Pipeline replaced = pipeline.swap(built);
             config = next;
+            replaced.retire();
             // Events only: aegis_rules_loaded_total counts startup; aegis_rules_in_force follows reloads.
             built.ruleSets().forEach(set -> events.write(ruleSetEvent(set)));
             telemetry.metrics().reloaded(true);

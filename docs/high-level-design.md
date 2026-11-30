@@ -213,7 +213,7 @@ The test is in `product.md` §8. Design consequences:
 - Report rate, connections, handshake share, payload sizes, rule count, GC pauses, and CPU. If the budget is missed, name the cause.
 - POST bodies are benign form text, not a repeated byte, so the regexes of rules whose fast pattern is `=` or a space actually run.
 
-**Result.** With ET Open and the core ruleset at 5,000 rps, the test passes: 8.8 ms added at p99, every attack blocked, no benign request refused. It passes only when the CPU runs at its rated clock. Under the Linux `powersave` governor the test host held every core at 1.1 to 1.7 GHz under this load, against 5.1 GHz when a core is busy, and screening cost four times the CPU; the same run then added 12.5 ms. The guide says how to measure.
+**Result.** With ET Open and the core ruleset at 5,000 rps, the test passes: 8.7 ms added at p99 with 18,042 rules in force, every attack blocked, no benign request refused. It passes only when the CPU runs at its rated clock. Under the Linux `powersave` governor the test host held every core at 1.1 to 1.7 GHz under this load, against 5.1 GHz when a core is busy, and screening cost four times the CPU; the same run then added 12.5 ms. The guide says how to measure.
 
 ## 12. Availability
 
