@@ -750,4 +750,13 @@ class RuleEngineTest {
         assertThat(matchUri(engine, "/ab")).isEmpty();
         assertThat(matchUri(engine, "/axb")).isEmpty();
     }
+
+    @Test
+    void byteTestReadsAfterTheMatchAndTriesLaterOccurrences() {
+        RuleEngine engine = engineOf("http.request_body; content:\"len=\"; byte_test:4,>,1000,0,relative,string,dec; sid:1;");
+
+        assertThat(matched(engine, request(BODY, "len=0042&len=5000"))).containsExactly(0);
+        assertThat(matched(engine, request(BODY, "len=0042&len=0999"))).isEmpty();
+        assertThat(matched(engine, request(BODY, "len=50"))).as("too few bytes").isEmpty();
+    }
 }

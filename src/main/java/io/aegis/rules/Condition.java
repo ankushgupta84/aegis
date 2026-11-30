@@ -4,7 +4,7 @@ import io.aegis.http.RuleBuffer;
 import java.util.List;
 
 /** One test a rule applies to one buffer. A rule matches when all of its conditions hold. */
-public sealed interface Condition permits ContentMatch, PcreMatch, SizeMatch, DataAtMatch {
+public sealed interface Condition permits ContentMatch, PcreMatch, SizeMatch, DataAtMatch, ByteTestMatch {
 
     RuleBuffer buffer();
 

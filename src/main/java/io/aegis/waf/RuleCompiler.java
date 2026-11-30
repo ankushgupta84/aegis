@@ -1,6 +1,7 @@
 package io.aegis.waf;
 
 import com.google.re2j.PatternSyntaxException;
+import io.aegis.rules.ByteTestMatch;
 import io.aegis.rules.Condition;
 import io.aegis.rules.ContentMatch;
 import io.aegis.rules.DataAtMatch;
@@ -44,6 +45,7 @@ final class RuleCompiler {
             case PcreMatch pcre -> compilePcre(sid, viewId, pcre);
             case SizeMatch size -> new SizeStep(viewId, size);
             case DataAtMatch dataAt -> new DataAtStep(viewId, dataAt);
+            case ByteTestMatch byteTest -> new ByteTestStep(viewId, byteTest);
         };
     }
 

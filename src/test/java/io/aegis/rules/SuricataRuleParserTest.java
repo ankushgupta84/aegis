@@ -468,7 +468,7 @@ class SuricataRuleParserTest {
     @Test
     void every_unsupported_keyword_is_named_in_the_reason() {
         for (String keyword : List.of("flowbits:set,x", "xbits:set,x,track ip_src", "threshold:type limit, track by_src, count 1, seconds 60",
-                "detection_filter:track by_src, count 5, seconds 1", "byte_test:4,>,1,0", "byte_jump:2,0", "byte_extract:1,0,v",
+                "detection_filter:track by_src, count 5, seconds 1", "byte_math:bytes 1,offset 0,oper +,rvalue 1,result r", "byte_jump:2,0", "byte_extract:1,0,v",
                 "base64_decode", "dsize:>10", "lua:x.lua", "http.header.raw",
                 "http.request_header", "tag:session,5,packets", "app-layer-protocol:http", "noalert", "rawbytes")) {
             String name = keyword.split("[:;]")[0];
@@ -493,7 +493,7 @@ class SuricataRuleParserTest {
 
     @Test
     void the_reason_names_the_first_offending_keyword() {
-        assertUnsupported("flowbits:isset,a; byte_test:1,>,1,0; http.uri; content:\"a\"; sid:1;", "flowbits");
+        assertUnsupported("flowbits:isset,a; byte_jump:1,0; http.uri; content:\"a\"; sid:1;", "flowbits");
     }
 
     @Test
@@ -706,5 +706,23 @@ class SuricataRuleParserTest {
         DataAtMatch nothingAfter = new DataAtMatch(RuleBuffer.HTTP_URI, List.of(), 1, true, true);
         assertThat(nothingAfter.holds(4, 4)).isTrue();
         assertThat(nothingAfter.holds(5, 4)).isFalse();
+    }
+
+    @Test
+    void byte_test_is_placed_like_isdataat() {
+        SuricataRule relative = active("http.request_body; content:\"len=\"; byte_test:4,>,1000,0,relative,string,dec; sid:1;");
+        ByteTestMatch test = (ByteTestMatch) relative.conditions().get(1);
+        assertThat(test.buffer()).isEqualTo(RuleBuffer.HTTP_REQUEST_BODY);
+        assertThat(test.test()).isEqualTo(ByteTest.parse("4,>,1000,0,relative,string,dec"));
+        assertThat(((ByteTestMatch) active("http.uri; byte_test:1,=,47,0; sid:1;").conditions().get(0)).buffer())
+                .isEqualTo(RuleBuffer.HTTP_URI);
+        assertThat(http("byte_test:1,=,47,0; http.uri; content:\"a\"; sid:1;").status()).isEqualTo(RuleStatus.NOT_APPLICABLE);
+    }
+
+    @Test
+    void byte_test_forms_aegis_cannot_apply_make_the_rule_unsupported() {
+        assertUnsupported("http.uri; content:\"a\"; byte_test:4,=,len,0,relative; sid:1;", "byte_extract variable");
+        assertUnsupported("http.uri; content:\"a\"; byte_test:4,=,1,0,dce; sid:1;", "DCE/RPC");
+        assertUnsupported("http.uri; byte_test:4,=,1,0,relative; sid:1;", "no content or pcre before it");
     }
 }

@@ -61,6 +61,8 @@ final class RuleConfirmer {
             case SizeStep size -> size.holdsFor(views.get(size.viewId())) && holdsFrom(steps, index + 1);
             case DataAtStep dataAt -> dataAt.match().holds(views.get(dataAt.viewId()).length(), previousEnd[dataAt.viewId()])
                     && holdsFrom(steps, index + 1);
+            case ByteTestStep byteTest -> byteTest.match().test().holds(views.get(byteTest.viewId()), previousEnd[byteTest.viewId()])
+                    && holdsFrom(steps, index + 1);
         };
     }
 
@@ -103,6 +105,7 @@ final class RuleConfirmer {
                 case PcreStep pcre -> pcre.match().relative();
                 case SizeStep size -> false;
                 case DataAtStep dataAt -> dataAt.match().relative();
+                case ByteTestStep byteTest -> byteTest.match().test().relative();
             };
             if (relative && step.viewId() == view) {
                 return true;

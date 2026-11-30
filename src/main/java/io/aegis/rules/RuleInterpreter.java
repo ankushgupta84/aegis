@@ -120,6 +120,7 @@ final class RuleInterpreter {
             case "bsize" -> addBufferSize(option);
             case "urilen" -> addUriLength(option);
             case "isdataat" -> addDataAt(option);
+            case "byte_test" -> addByteTest(option);
             default -> applyBufferKeyword(option);
         }
     }
@@ -220,19 +221,52 @@ final class RuleInterpreter {
             throw Rejection.syntax("'isdataat' value " + digits + " exceeds 65535");
         }
         int position = Integer.parseInt(digits);
+        Place place = placeTest("isdataat", relative);
+        if (place != null) {
+            conditions.add(new DataAtMatch(place.buffer(), place.transforms(), position, relative, negated));
+        }
+    }
+
+    /** {@code byte_test}; see {@link ByteTest} for the syntax and how a value is read. */
+    private void addByteTest(RuleOption option) {
+        flushContent();
+        ByteTest test;
+        try {
+            test = ByteTest.parse(option.requireValue());
+        } catch (IllegalArgumentException e) {
+            throw Rejection.because("'byte_test': " + e.getMessage());
+        }
+        Place place = placeTest("byte_test", test.relative());
+        if (place != null) {
+            conditions.add(new ByteTestMatch(place.buffer(), place.transforms(), test));
+        }
+    }
+
+    /**
+     * Where a positional test such as {@code isdataat} reads. A relative test reads the buffer of
+     * the match before it; an absolute one the sticky buffer. With neither, the test reads raw
+     * payload: this records that and returns null.
+     */
+    private Place placeTest(String keyword, boolean relative) {
         if (relative) {
             Condition previous = lastMatch();
             if (previous == null) {
-                throw Rejection.because("a relative 'isdataat' with no content or pcre before it is not supported");
+                throw Rejection.because("a relative '" + keyword + "' with no content or pcre before it is not supported");
             }
-            conditions.add(new DataAtMatch(previous.buffer(), previous.transforms(), position, true, negated));
-        } else if (stickyBuffer != null) {
-            conditions.add(new DataAtMatch(stickyBuffer, List.copyOf(transforms), position, false, negated));
-        } else if (stickyBufferUnknown) {
-            throw Rejection.because("'isdataat' follows a buffer Aegis does not support");
-        } else {
-            readsRawPayload = true;
+            return new Place(previous.buffer(), previous.transforms());
         }
+        if (stickyBuffer != null) {
+            return new Place(stickyBuffer, List.copyOf(transforms));
+        }
+        if (stickyBufferUnknown) {
+            throw Rejection.because("'" + keyword + "' follows a buffer Aegis does not support");
+        }
+        readsRawPayload = true;
+        return null;
+    }
+
+    /** A buffer and the transforms that give a test its view. */
+    private record Place(RuleBuffer buffer, List<Transform> transforms) {
     }
 
     /** The last content or pcre read so far, or null. */
