@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Answers one question fast: does the regex match anywhere in the text? One table lookup per
@@ -21,10 +20,15 @@ import java.util.concurrent.ConcurrentHashMap;
  * state records about the previous byte; assertions that look ahead ({@code $}, {@code \b}) stay
  * pending in the state and are settled on the next byte, or at the end of the text.
  *
- * <p>Thread safety: one instance serves every thread. States are interned in a concurrent map
- * and are immutable apart from their transition arrays, which are filled racily. A racing reader
- * sees either null, and computes the same transition itself, or a fully constructed state, which
- * final fields guarantee.
+ * <p>Layout: one flat {@code int[]} table, a row per state, a slot per byte class, so the scan
+ * does one dependent load per byte. An entry is the next state's row plus one, {@link #MATCHED}
+ * when the text matches whatever follows, or {@link #UNBUILT}. Each row ends with a slot that is
+ * 1 when the text matches if it ends in that state.
+ *
+ * <p>Thread safety: one instance serves every thread. The table is copy-on-write: building a
+ * transition, which is rare after warm-up, copies it under a lock and publishes the copy through a
+ * volatile field. A published array is never written again, so a reader sees a consistent table
+ * with no locking, and every row an entry points to exists in the same array.
  *
  * <p>Memory: at most {@link #MAX_STATES} states. A search that would need more answers
  * {@link Answer#UNKNOWN}, and the caller runs RE2/J instead.
@@ -35,23 +39,36 @@ public final class LazyDfa {
 
     static final int MAX_STATES = 1_000;
 
+    /** Table entry: the transition has not been built. */
+    private static final int UNBUILT = 0;
+    /** Table entry: the match was reached, so the text matches whatever follows. */
+    private static final int MATCHED = -1;
+    /** Returned by {@link #intern} when the state limit is reached. */
+    private static final int FULL = -2;
+
     private final Program program;
     private final int[] classOf;
     private final int[] representative;
-    private final ConcurrentHashMap<Key, State> states = new ConcurrentHashMap<>();
-    private final State initial;
-    /**
-     * Stands for every state from which the text matches whatever follows: one shared object, so
-     * the scan tests for a match with a reference compare instead of a field load per byte.
-     */
-    private final State matched;
+    private final int rowWidth;
+    private final int endSlot;
+    private final int initialEntry;
+    /** Copy-on-write; see the class comment. */
+    private volatile int[] table = new int[0];
+
+    // Guarded by this: what each row stands for.
+    private final Map<Key, Integer> entryByKey = new HashMap<>();
+    private final List<int[]> kernels = new ArrayList<>();
+    private final List<Integer> contexts = new ArrayList<>();
 
     private LazyDfa(Program program) {
         this.program = program;
         this.classOf = new int[256];
         this.representative = byteClasses(program, classOf);
-        this.matched = new State(new int[0], 0, true, 0);
-        this.initial = build(seeds(program.start()), Context.BEGIN_TEXT);
+        this.endSlot = representative.length;
+        this.rowWidth = representative.length + 1;
+        synchronized (this) {
+            this.initialEntry = intern(seeds(program.start()), Context.BEGIN_TEXT);
+        }
     }
 
     /**
@@ -68,10 +85,11 @@ public final class LazyDfa {
 
     /** Searches {@code text} from {@code from} to its end, treating {@code from} as the start of the text. */
     public Answer search(String text, int from) {
-        State state = initial;
-        if (state == matched) {
+        if (initialEntry == MATCHED) {
             return Answer.MATCH;
         }
+        int[] t = table;
+        int row = initialEntry - 1;
         int length = text.length();
         for (int i = from; i < length; i++) {
             char c = text.charAt(i);
@@ -79,25 +97,25 @@ public final class LazyDfa {
                 return Answer.UNKNOWN;
             }
             int byteClass = classOf[c];
-            State next = state.next[byteClass];
-            if (next == null) {
-                next = transition(state, representative[byteClass]);
-                if (next == null) {
+            int next = t[row + byteClass];
+            if (next == UNBUILT) {
+                t = fill(row, byteClass);
+                if (t == null) {
                     return Answer.UNKNOWN;
                 }
-                state.next[byteClass] = next;
+                next = t[row + byteClass];
             }
-            if (next == matched) {
+            if (next == MATCHED) {
                 return Answer.MATCH;
             }
-            state = next;
+            row = next - 1;
         }
-        return state.matchesAtEnd ? Answer.MATCH : Answer.NO_MATCH;
+        return t[row + endSlot] == 1 ? Answer.MATCH : Answer.NO_MATCH;
     }
 
     /** States built so far, for tests and capacity reports. */
-    int stateCount() {
-        return states.size();
+    synchronized int stateCount() {
+        return kernels.size();
     }
 
     int byteClassCount() {
@@ -106,11 +124,27 @@ public final class LazyDfa {
 
     // ---- building states ----
 
-    private State transition(State from, int b) {
-        Context ahead = from.context.before(b);
+    /** Builds one transition and returns the table that holds it, or null when the state limit is reached. */
+    private synchronized int[] fill(int row, int byteClass) {
+        if (table[row + byteClass] != UNBUILT) {
+            return table; // another thread built it first
+        }
+        int target = transition(row / rowWidth, representative[byteClass]);
+        if (target == FULL) {
+            return null;
+        }
+        int[] next = table.clone();
+        next[row + byteClass] = target;
+        table = next;
+        return next;
+    }
+
+    /** The entry for the state after byte {@code b} from state {@code state}. Caller holds the lock. */
+    private int transition(int state, int b) {
+        Context ahead = Context.of(contexts.get(state)).before(b);
         List<Integer> ready = new ArrayList<>();
-        if (resolve(from.kernel, ahead, ready)) {
-            return matched;
+        if (resolve(kernels.get(state), ahead, ready)) {
+            return MATCHED;
         }
         BitSet seeds = seeds(program.start());
         for (int pc : ready) {
@@ -118,7 +152,35 @@ public final class LazyDfa {
                 seeds.set(program.out(pc));
             }
         }
-        return build(seeds, Context.after(b));
+        return intern(seeds, Context.after(b));
+    }
+
+    /**
+     * The entry for the state reached from {@code seeds} when only the previous byte is known,
+     * adding a row if it is new. Caller holds the lock.
+     */
+    private int intern(BitSet seeds, Context context) {
+        BitSet kernel = new BitSet(program.size());
+        if (closeOverPast(seeds, context, kernel)) {
+            return MATCHED;
+        }
+        int[] pcs = kernel.stream().toArray();
+        Key key = new Key(pcs, context.bits);
+        Integer existing = entryByKey.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        if (kernels.size() >= MAX_STATES) {
+            return FULL;
+        }
+        int row = kernels.size() * rowWidth;
+        kernels.add(pcs);
+        contexts.add(context.bits);
+        int[] grown = Arrays.copyOf(table, row + rowWidth);
+        grown[row + endSlot] = resolve(pcs, context.atEnd(), new ArrayList<>()) ? 1 : 0;
+        table = grown;
+        entryByKey.put(key, row + 1);
+        return row + 1;
     }
 
     /**
@@ -155,26 +217,6 @@ public final class LazyDfa {
             }
         }
         return false;
-    }
-
-    /** Interns the state reached from {@code seeds} when only the previous byte is known. */
-    private State build(BitSet seeds, Context context) {
-        BitSet kernel = new BitSet(program.size());
-        boolean reachesMatch = closeOverPast(seeds, context, kernel);
-        if (reachesMatch) {
-            return matched;
-        }
-        int[] pcs = kernel.stream().toArray();
-        Key key = new Key(pcs, context.bits);
-        State existing = states.get(key);
-        if (existing != null) {
-            return existing;
-        }
-        if (states.size() >= MAX_STATES) {
-            return null;
-        }
-        boolean matchesAtEnd = resolve(pcs, context.atEnd(), new ArrayList<>());
-        return states.computeIfAbsent(key, k -> new State(pcs, context.bits, matchesAtEnd, representative.length));
     }
 
     /**
@@ -260,22 +302,6 @@ public final class LazyDfa {
     }
 
     // ---- state and context ----
-
-    private static final class State {
-        final int[] kernel;
-        final Context context;
-        /** The text matches if it ends in this state. */
-        final boolean matchesAtEnd;
-        /** Indexed by byte class; null until first taken. Written racily, see the class comment. */
-        final State[] next;
-
-        State(int[] kernel, int contextBits, boolean matchesAtEnd, int classCount) {
-            this.kernel = kernel;
-            this.context = Context.of(contextBits);
-            this.matchesAtEnd = matchesAtEnd;
-            this.next = new State[classCount];
-        }
-    }
 
     private record Key(int[] kernel, int contextBits) {
         @Override
