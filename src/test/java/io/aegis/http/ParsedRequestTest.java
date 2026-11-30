@@ -68,9 +68,16 @@ class ParsedRequestTest {
 
     @Test
     void headerNamesBufferIsLaidOutAsSuricataLaysItOut() {
-        ParsedRequest r = request("/", List.of(h("Host", "x"), h("user-Agent", "y"), h("A", "1"), h("A", "2")));
-        assertThat(r.get(RuleBuffer.HTTP_HEADER_NAMES)).isEqualTo("\r\nHost\r\nuser-Agent\r\nA\r\nA\r\n\r\n");
+        ParsedRequest r = request("/", List.of(h("Host", "x"), h("user-Agent", "y"), h("A", "1")));
+        assertThat(r.get(RuleBuffer.HTTP_HEADER_NAMES)).isEqualTo("\r\nHost\r\nuser-Agent\r\nA\r\n\r\n");
         assertThat(request("/", List.of()).get(RuleBuffer.HTTP_HEADER_NAMES)).isEqualTo("\r\n\r\n");
+    }
+
+    @Test
+    void aRepeatedHeaderNameAppearsOnceSoItCannotBreakARuleOnTheirOrder() {
+        ParsedRequest r = request("/", List.of(h("Host", "x"), h("User-Agent", "a"), h("user-agent", "b"),
+                h("Cache-Control", "c"), h("USER-AGENT", "d")));
+        assertThat(r.get(RuleBuffer.HTTP_HEADER_NAMES)).isEqualTo("\r\nHost\r\nUser-Agent\r\nCache-Control\r\n\r\n");
     }
 
     @Test

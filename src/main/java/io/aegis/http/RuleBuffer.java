@@ -26,7 +26,8 @@ public enum RuleBuffer {
     /**
      * {@code http.header_names}: the header names in the order sent, each followed by
      * {@code \r\n}, after a leading {@code \r\n} and before a closing extra one, as Suricata
-     * lays it out: {@code \r\nHost\r\nAccept\r\n\r\n}.
+     * lays it out: {@code \r\nHost\r\nAccept\r\n\r\n}. A repeated name appears once, at its
+     * first position and in its first spelling, as in libhtp's header table.
      */
     HTTP_HEADER_NAMES("http.header_names", null),
 

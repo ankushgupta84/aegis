@@ -243,23 +243,26 @@ final class RuleInterpreter {
     }
 
     /**
-     * Where a positional test such as {@code isdataat} reads. A relative test reads the buffer of
-     * the match before it; an absolute one the sticky buffer. With neither, the test reads raw
-     * payload: this records that and returns null.
+     * Where a positional test such as {@code isdataat} reads, as Suricata 7 places it: the sticky
+     * buffer when one is active, relative or not. A relative test there counts from the end of the
+     * last match on that same view, or from its start if there is none, as Suricata's offset does
+     * when it moves to a new buffer. With no sticky buffer, a relative test reads the buffer of
+     * the match before it (a content with a legacy modifier); an absolute one reads raw payload:
+     * this records that and returns null.
      */
     private Place placeTest(String keyword, boolean relative) {
+        if (stickyBuffer != null) {
+            return new Place(stickyBuffer, List.copyOf(transforms));
+        }
+        if (stickyBufferUnknown) {
+            throw Rejection.because("'" + keyword + "' follows a buffer Aegis does not support");
+        }
         if (relative) {
             Condition previous = lastMatch();
             if (previous == null) {
                 throw Rejection.because("a relative '" + keyword + "' with no content or pcre before it is not supported");
             }
             return new Place(previous.buffer(), previous.transforms());
-        }
-        if (stickyBuffer != null) {
-            return new Place(stickyBuffer, List.copyOf(transforms));
-        }
-        if (stickyBufferUnknown) {
-            throw Rejection.because("'" + keyword + "' follows a buffer Aegis does not support");
         }
         readsRawPayload = true;
         return null;

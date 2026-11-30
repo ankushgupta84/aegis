@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.AbstractMap.SimpleImmutableEntry;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -183,8 +184,18 @@ public final class ParsedRequest implements RequestBuffers {
         return String.join(", ", headers(name));
     }
 
+    /**
+     * Each distinct name once, compared without regard to case, spelled and placed as its first
+     * copy: libhtp merges repeated headers into one table entry, and Suricata builds this buffer
+     * from that table. Listing every copy would let a client break a rule that fixes the order of
+     * names by repeating one of them.
+     */
     private String headerNames() {
-        return headers.stream().map(h -> h.getKey() + "\r\n").collect(Collectors.joining("", "\r\n", "\r\n"));
+        Map<String, String> firstSpelling = new LinkedHashMap<>();
+        for (Map.Entry<String, String> header : headers) {
+            firstSpelling.putIfAbsent(header.getKey().toLowerCase(Locale.ROOT), header.getKey());
+        }
+        return firstSpelling.values().stream().map(name -> name + "\r\n").collect(Collectors.joining("", "\r\n", "\r\n"));
     }
 
     private String headerLines() {

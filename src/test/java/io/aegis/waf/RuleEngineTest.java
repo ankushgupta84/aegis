@@ -759,4 +759,22 @@ class RuleEngineTest {
         assertThat(matched(engine, request(BODY, "len=0042&len=0999"))).isEmpty();
         assertThat(matched(engine, request(BODY, "len=50"))).as("too few bytes").isEmpty();
     }
+
+    @Test
+    void aRelativeTestOnANewStickyBufferCountsFromThatBuffersStart() {
+        RuleEngine engine = engineOf("http.uri; content:\"/up\"; http.request_body; isdataat:!5,relative; sid:1;");
+
+        assertThat(matched(engine, requestOf(Map.of(URI, "/up/aaaaaaaaaaaa", BODY, "abc")))).containsExactly(0);
+        assertThat(matched(engine, requestOf(Map.of(URI, "/up", BODY, "abcdef")))).isEmpty();
+    }
+
+    @Test
+    void repeatingAHeaderDoesNotBreakAHeaderOrderRule() {
+        RuleEngine engine = engineOf("http.header_names; content:\"|0d 0a|Host|0d 0a|User-Agent|0d 0a|Cache-Control|0d 0a 0d 0a|\"; sid:1;");
+        io.aegis.http.ParsedRequest request = io.aegis.http.ParsedRequest.of("GET", "/", "HTTP/1.1",
+                List.of(Map.entry("Host", "x"), Map.entry("User-Agent", "a"), Map.entry("User-Agent", "a"),
+                        Map.entry("Cache-Control", "no-cache")), new byte[0], 1024);
+
+        assertThat(matched(engine, request)).containsExactly(0);
+    }
 }

@@ -688,7 +688,7 @@ class SuricataRuleParserTest {
 
     @Test
     void isdataat_forms_aegis_cannot_apply_make_the_rule_unsupported() {
-        assertUnsupported("http.uri; isdataat:5,relative; sid:1;", "no content or pcre before it");
+        assertUnsupported("isdataat:5,relative; http.uri; content:\"a\"; sid:1;", "no content or pcre before it");
         assertUnsupported("http.uri; content:\"a\"; isdataat:len,relative; sid:1;", "byte_extract");
         assertUnsupported("http.uri; content:\"a\"; isdataat:70000; sid:1;", "exceeds 65535");
         assertUnsupported("http.uri; content:\"a\"; isdataat:5,backwards; sid:1;", "neither relative nor rawbytes");
@@ -723,6 +723,14 @@ class SuricataRuleParserTest {
     void byte_test_forms_aegis_cannot_apply_make_the_rule_unsupported() {
         assertUnsupported("http.uri; content:\"a\"; byte_test:4,=,len,0,relative; sid:1;", "byte_extract variable");
         assertUnsupported("http.uri; content:\"a\"; byte_test:4,=,1,0,dce; sid:1;", "DCE/RPC");
-        assertUnsupported("http.uri; byte_test:4,=,1,0,relative; sid:1;", "no content or pcre before it");
+        assertUnsupported("byte_test:4,=,1,0,relative; http.uri; content:\"a\"; sid:1;", "no content or pcre before it");
+    }
+
+    @Test
+    void a_relative_test_reads_the_active_sticky_buffer_not_the_buffer_of_the_match_before_it() {
+        SuricataRule rule = active("http.uri; content:\"/up\"; http.request_body; isdataat:!5,relative; sid:1;");
+        assertThat(dataAt(rule, 1).buffer()).isEqualTo(RuleBuffer.HTTP_REQUEST_BODY);
+        SuricataRule byteTest = active("http.uri; content:\"/up\"; http.header; byte_test:1,=,72,0,relative; sid:1;");
+        assertThat(((ByteTestMatch) byteTest.conditions().get(1)).buffer()).isEqualTo(RuleBuffer.HTTP_HEADER);
     }
 }
