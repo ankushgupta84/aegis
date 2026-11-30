@@ -76,6 +76,11 @@ record Refusal(HttpResponseStatus status, Decision decision, String reason, bool
         return new Refusal(HttpResponseStatus.GATEWAY_TIMEOUT, Decision.UPSTREAM_TIMEOUT, reason, false);
     }
 
+    static Refusal overloaded() {
+        return new Refusal(HttpResponseStatus.SERVICE_UNAVAILABLE, Decision.OVERLOADED,
+                "inspection queue full", false);
+    }
+
     static Refusal internalError(String reason) {
         return new Refusal(HttpResponseStatus.INTERNAL_SERVER_ERROR, Decision.INTERNAL_ERROR, reason, true);
     }

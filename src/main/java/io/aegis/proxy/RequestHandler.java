@@ -16,6 +16,7 @@ import java.net.InetSocketAddress;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 
 /**
  * One client connection, one request at a time. A request is screened ({@link Screening}), then
@@ -24,12 +25,18 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>While a request is in flight the connection stops reading, so responses cannot be reordered.
  * Requests that a client pipelined into the same read are held and served in order afterwards.
+ *
+ * <p>Screening runs on the {@link InspectionPool}, and its result comes back to this connection's
+ * event loop. While it runs, only the pool thread touches the request and its record: a client
+ * that disconnects meanwhile is noted, and the request is ended when the result comes back.
  */
 final class RequestHandler extends ChannelInboundHandlerAdapter {
 
     private static final long LINGER_SECONDS = 2;
 
-    private final Screening screening;
+    /** {@link Screening#screen}; a function so tests can stand in for it. */
+    private final BiFunction<FullHttpRequest, RequestRecord, Screening.Result> screening;
+    private final InspectionPool inspection;
     private final Telemetry telemetry;
     private final Drain drain;
     private final boolean viaTls;
@@ -42,9 +49,12 @@ final class RequestHandler extends ChannelInboundHandlerAdapter {
     private UpstreamExchange exchange;
     private boolean answered;
     private boolean lingering;
+    private boolean screeningInFlight;
+    private boolean closedWhileScreening;
 
-    RequestHandler(Screening screening, Telemetry telemetry, Drain drain, boolean viaTls) {
+    RequestHandler(BiFunction<FullHttpRequest, RequestRecord, Screening.Result> screening, InspectionPool inspection, Telemetry telemetry, Drain drain, boolean viaTls) {
         this.screening = screening;
+        this.inspection = inspection;
         this.telemetry = telemetry;
         this.drain = drain;
         this.viaTls = viaTls;
@@ -81,7 +91,9 @@ final class RequestHandler extends ChannelInboundHandlerAdapter {
     @Override
     public void channelInactive(ChannelHandlerContext context) {
         drain.unregister(this);
-        if (current != null) {
+        if (screeningInFlight) {
+            closedWhileScreening = true; // ended in screened(), once the pool thread is done with it
+        } else if (current != null) {
             if (exchange != null) {
                 exchange.cancel();
             }
@@ -148,21 +160,52 @@ final class RequestHandler extends ChannelInboundHandlerAdapter {
         record.requestBytes = request.content().readableBytes();
         drain.requestStarted();
         ctx.channel().config().setAutoRead(false);
+        screeningInFlight = true;
+        RequestRecord screened = record;
+        boolean queued = inspection.submit(() -> {
+            Screening.Result result;
+            try {
+                result = screening.apply(request, screened);
+            } catch (RuntimeException e) {
+                result = new Screening.Failed(e);
+            }
+            Screening.Result outcome = result;
+            ctx.executor().execute(() -> screened(outcome));
+        });
+        if (!queued) {
+            screeningInFlight = false;
+            refuse(Refusal.overloaded());
+        }
+    }
+
+    /** On the event loop, with the result of screening the current request. */
+    private void screened(Screening.Result result) {
+        screeningInFlight = false;
+        if (closedWhileScreening) {
+            record.decision = Decision.CLIENT_ABORTED;
+            finish(false);
+            return;
+        }
         try {
-            switch (screening.screen(request, record)) {
+            switch (result) {
                 case Screening.Refused refused -> refuse(refused.refusal());
                 case Screening.Admitted admitted -> forward(admitted.route());
+                case Screening.Failed failed -> internalError(failed.cause());
             }
         } catch (RuntimeException e) {
             if (exchange != null) {
                 exchange.cancel();
             }
-            telemetry.events().write(Event.of("internal_error")
-                    .with("request_id", record.id)
-                    .with("cause", e.getClass().getName())
-                    .with("detail", e.getMessage()));
-            refuse(Refusal.internalError(e.getClass().getSimpleName()));
+            internalError(e);
         }
+    }
+
+    private void internalError(RuntimeException e) {
+        telemetry.events().write(Event.of("internal_error")
+                .with("request_id", record.id)
+                .with("cause", e.getClass().getName())
+                .with("detail", e.getMessage()));
+        refuse(Refusal.internalError(e.getClass().getSimpleName()));
     }
 
     private void forward(Route route) {

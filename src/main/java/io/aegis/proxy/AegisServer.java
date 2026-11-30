@@ -52,17 +52,19 @@ public final class AegisServer implements AutoCloseable {
     private final Drain drain;
     private final Channel listener;
     private final EventLoopGroup workers;
+    private final InspectionPool inspection;
     private final Optional<AdminServer> admin;
     private final Optional<ServerTls> serverTls;
     private final AtomicBoolean closed = new AtomicBoolean();
 
     private AegisServer(AegisConfig config, EventLog events, Drain drain, Channel listener, EventLoopGroup workers,
-            Optional<AdminServer> admin, Optional<ServerTls> serverTls) {
+            InspectionPool inspection, Optional<AdminServer> admin, Optional<ServerTls> serverTls) {
         this.config = config;
         this.events = events;
         this.drain = drain;
         this.listener = listener;
         this.workers = workers;
+        this.inspection = inspection;
         this.admin = admin;
         this.serverTls = serverTls;
     }
@@ -113,10 +115,12 @@ public final class AegisServer implements AutoCloseable {
         serverTls.ifPresent(tls -> undo.push(tls::close));
 
         Drain drain = new Drain();
+        InspectionPool inspection = InspectionPool.start(Runtime.getRuntime().availableProcessors());
+        undo.push(inspection::close);
         EventLoopGroup workers = transport.newGroup(Runtime.getRuntime().availableProcessors());
         undo.push(() -> workers.shutdownGracefully(0, SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS).syncUninterruptibly());
         Channel listener = bind(config, workers, transport,
-                new ClientChannelInitializer(config.listener(), serverTls, screening, telemetry, drain));
+                new ClientChannelInitializer(config.listener(), serverTls, screening, inspection, telemetry, drain));
         undo.push(() -> listener.close().syncUninterruptibly());
 
         Optional<AdminServer> admin = config.admin().enabled()
@@ -124,7 +128,7 @@ public final class AegisServer implements AutoCloseable {
                 : Optional.empty();
         admin.ifPresent(a -> undo.push(a::close));
 
-        AegisServer server = new AegisServer(config, events, drain, listener, workers, admin, serverTls);
+        AegisServer server = new AegisServer(config, events, drain, listener, workers, inspection, admin, serverTls);
         events.write(Event.of("startup")
                 .with("profile", config.profile())
                 .with("port", server.port())
@@ -221,6 +225,7 @@ public final class AegisServer implements AutoCloseable {
         drain.begin();
         int unfinished = drain.awaitIdle(config.listener().drainTimeout());
         events.write(Event.of("shutdown").with("requests_cut_off", unfinished));
+        inspection.close(SHUTDOWN_TIMEOUT_SECONDS);
         workers.shutdownGracefully(0, SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS).syncUninterruptibly();
         admin.ifPresent(AdminServer::close);
         serverTls.ifPresent(ServerTls::close);

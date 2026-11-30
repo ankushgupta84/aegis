@@ -11,6 +11,8 @@ enum Decision {
     NO_BACKEND("no_backend"),
     UPSTREAM_FAILED("upstream_failed"),
     UPSTREAM_TIMEOUT("upstream_timeout"),
+    /** Every inspection thread was busy and the queue was full; refused at once rather than queued without limit. */
+    OVERLOADED("overloaded"),
     /** A bug or an unexpected failure inside Aegis; the request is refused rather than guessed at. */
     INTERNAL_ERROR("internal_error"),
     /** The client went away before the response finished; nothing more could be sent. */

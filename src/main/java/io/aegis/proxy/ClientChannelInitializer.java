@@ -24,14 +24,16 @@ final class ClientChannelInitializer extends ChannelInitializer<Channel> {
     private final Listener listener;
     private final Optional<ServerTls> serverTls;
     private final Screening screening;
+    private final InspectionPool inspection;
     private final Telemetry telemetry;
     private final Drain drain;
 
     ClientChannelInitializer(Listener listener, Optional<ServerTls> serverTls, Screening screening,
-            Telemetry telemetry, Drain drain) {
+            InspectionPool inspection, Telemetry telemetry, Drain drain) {
         this.listener = listener;
         this.serverTls = serverTls;
         this.screening = screening;
+        this.inspection = inspection;
         this.telemetry = telemetry;
         this.drain = drain;
     }
@@ -48,6 +50,6 @@ final class ClientChannelInitializer extends ChannelInitializer<Channel> {
                 new RequestDecoder(decoder, listener.headerTimeout()),
                 new HttpResponseEncoder(),
                 new BodyLimitAggregator(listener.maxBodyBytes()),
-                new RequestHandler(screening, telemetry, drain, listener.tls()));
+                new RequestHandler(screening::screen, inspection, telemetry, drain, listener.tls()));
     }
 }

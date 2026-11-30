@@ -26,13 +26,17 @@ import java.util.Optional;
 final class Screening {
 
     /** The outcome of screening. */
-    sealed interface Result permits Refused, Admitted {
+    sealed interface Result permits Refused, Admitted, Failed {
     }
 
     record Refused(Refusal refusal) implements Result {
     }
 
     record Admitted(Route route) implements Result {
+    }
+
+    /** Screening itself threw: a bug, answered with 500 rather than guessed past. */
+    record Failed(RuntimeException cause) implements Result {
     }
 
     private final ClientIpResolver clientIps;
