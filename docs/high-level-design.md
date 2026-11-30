@@ -55,6 +55,11 @@ Product tenets (`product.md` §4) drive these design tenets:
 
 **Block response.** 403 with an incident ID. Rule details are never returned to the client.
 
+**Screening off the event loop.** Each request is screened (firewall, routing, WAF) on a pool of inspection threads, one per core; the event loops do only I/O. The pool's queue holds 4,096 requests, and a request that finds it full is refused at once with 503 (`overloaded`). A connection screens one request at a time, so pipelined requests keep their order.
+- *Why:* screening a 64 KB body costs about a millisecond of CPU. On an event loop that time stalled every other connection the loop served, upstream ones included, and added 5 to 8 ms of queueing to requests that needed no inspection.
+- *Why a bounded queue:* an unbounded one turns overload into timeouts for everyone; a fast 503 tells the client and the cloud load balancer to go elsewhere.
+- *Cost:* a hand-off to the pool and back per request; at 5,000 rps the median wait in the queue was 16 µs.
+
 **Timeouts** are knobs with defaults: header 10 s, idle 60 s, connect 2 s, response 30 s, drain 30 s. TLS uses the JDK provider, TLS 1.2 and 1.3 only.
 
 **Open:** TLS library choice (JDK vs native BoringSSL) pending measurement.
@@ -85,9 +90,15 @@ Product tenets (`product.md` §4) drive these design tenets:
 
 **Ingress coverage.** ET is strongest for egress and command-and-control, so Aegis ships `aegis-core.rules`: web-attack rules written by us in Suricata syntax, each with `metadata: score N`, enabled in block mode. *Why:* without it no decided ruleset blocks SQL injection, XSS, or path traversal, and the acceptance criteria cannot be met. *Rejected for now:* a CRS (SecLang) importer, a second rule language and engine semantics to match. It stays open as a later addition.
 
-**Multi-pattern prefilter.** Our own Aho-Corasick automaton in Java, built as a flat table with byte-class compression, one per buffer view. *Why:* existing Java libraries are char-keyed tries, slow and large at tens of thousands of patterns; Vectorscan adds a native dependency and a licensing question. *Cost:* code we own and must test. Revisit Vectorscan only if profiling names the prefilter as the limit.
+**Multi-pattern prefilter.** Our own Aho-Corasick automaton in Java, built as a flat table with byte-class compression, one per buffer view. A view that only adds `to_lowercase` is prefiltered through the view without it, since the automaton already folds case, so a body is scanned once for both. *Why:* existing Java libraries are char-keyed tries, slow and large at tens of thousands of patterns; Vectorscan adds a native dependency and a licensing question. *Cost:* code we own and must test. Revisit Vectorscan only if profiling names the prefilter as the limit.
 
-**Regex.** RE2/J. A `pcre` that needs backtracking (lookaround, backreferences) makes its rule unsupported.
+**Regex.** Two linear-time engines. A `pcre` that needs backtracking (lookaround, backreferences) makes its rule unsupported.
+- *Our own lazy DFA first.* It follows RE2's design: states are built on demand from the compiled program and cached in one flat table, a row per state and a slot per byte class, so a scan costs one table load per byte (about 2 ns). It answers match, no match, or unknown; unknown (a state limit of 1,000 reached, or a char above 0xFF) hands the question to RE2/J. Every ET Open regex compiles to it.
+- *RE2/J second,* when the DFA cannot answer, or when a later relative condition needs to know where the match ended, which a DFA scanning for existence does not track.
+- *Why:* on the same text RE2/J costs about 10 ns a byte against the DFA's 2; on a 64 KB form body the regexes of a few dozen candidate rules took 7.7 ms, most of the budget. With the DFA, confirming that body takes about 0.5 ms.
+- *Correctness:* a differential test runs regex shapes taken from real rules through both engines over random text, under each flag, from many threads at once, and requires the same answer. A one-off sweep of all 3,580 regexes in ET Open and the core ruleset, 1,074,000 checks, found no disagreement.
+- *Thread safety:* one DFA serves every thread. Building a transition copies the table under a lock and publishes the copy, so the scan itself never locks.
+- *Rejected:* a full ahead-of-time DFA (exponential in the worst case); a native engine such as Hyperscan (a native dependency, as for the prefilter).
 
 **Supported keywords (Suricata 7 syntax).** `content` with `nocase`, `offset`, `depth`, `distance`, `within`, `startswith`, `endswith`, `fast_pattern`; `pcre`; the HTTP request sticky buffers and their legacy modifiers; the four transforms above; `flow` toward the server; and the descriptive keywords (`msg`, `sid`, `rev`, `classtype`, `priority`, `reference`, `metadata`). Support is an allow-list: any other keyword makes the rule unsupported.
 
@@ -193,6 +204,9 @@ The test is in `product.md` §8. Design consequences:
 - One multi-pattern prefilter, so rule count does not multiply cost.
 - Load generated open-loop at a fixed rate with high-resolution latency histograms. A generator that waits for each response understates tail latency.
 - Report rate, connections, handshake share, payload sizes, rule count, GC pauses, and CPU. If the budget is missed, name the cause.
+- POST bodies are benign form text, not a repeated byte, so the regexes of rules whose fast pattern is `=` or a space actually run.
+
+**Result.** With ET Open and the core ruleset at 5,000 rps, the test passes: 8.8 ms added at p99, every attack blocked, no benign request refused. It passes only when the CPU runs at its rated clock. Under the Linux `powersave` governor the test host held every core at 1.1 to 1.7 GHz under this load, against 5.1 GHz when a core is busy, and screening cost four times the CPU; the same run then added 12.5 ms. The guide says how to measure.
 
 ## 12. Availability
 
@@ -221,5 +235,7 @@ Nodes are identical and stateless, behind the cloud's network load balancer. The
 | Logs | Local JSON files, optional sinks | Own search store |
 | Fail modes | Per-case knobs by profile | Always closed; always open |
 | Client IP | Peer by default, explicit trust | Trust forwarded headers |
+| Regex | Own lazy DFA, RE2/J when it cannot answer | RE2/J alone; full DFA; Hyperscan |
+| Screening | Inspection thread pool, bounded queue, 503 when full | On the event loop; unbounded queue |
 | LB retries | One, safe methods or unsent only | None; retry everything |
 | Availability | Stateless nodes behind cloud LB | Active-passive pair |

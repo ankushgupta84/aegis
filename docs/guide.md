@@ -184,7 +184,7 @@ scripts/kill-test.sh [config] [rate] [duration] [warmup]
 
 Environment variables override the rest: `DIRECT_URL` (`http://127.0.0.1:9001`), `AEGIS_URL` (`https://localhost:8443`), `TRUST` (`config/certs/localhost.crt`, the certificate the TLS run trusts), and `OUT` (`target/kill-test`, where the two JSON reports go).
 
-Start the backends and Aegis first. The script prints the rule counts with `check`, runs the direct load with no attacks, then runs the load through Aegis with 1% attack requests, which must come back 403. Both runs use 64 connections, 5% new connections, 30% POSTs with bodies of 1KB to 64KB, and seed 1. The script exits 0 and prints `PASS` when all of these hold, and exits 1 and prints `MISS` with the reasons otherwise:
+Start the backends and Aegis first. The script prints the rule counts with `check`, runs the direct load with no attacks, then runs the load through Aegis with 1% attack requests, which must come back 403. Both runs use 64 connections, 5% new connections, 30% POSTs with bodies of 1KB to 64KB of benign form text, and seed 1. The script exits 0 and prints `PASS` when all of these hold, and exits 1 and prints `MISS` with the reasons otherwise:
 
 - added p99 is under 10 ms;
 - neither run has errors or unexpected non-2xx responses;
@@ -224,18 +224,20 @@ Two effects spoil that run. First, the sample configuration rate-limits each cli
 
 The limiter also answered attacks with 429 before the WAF saw them, and the test counts only a 403 as a block, hence the 6 attacks reported as not blocked.
 
-With the rate limit off, at 1000 requests per second for 30 s after a 15 s warmup, on a 14-core i5-13600KF with the core ruleset, the test passes:
+With the rate limit off, ET Open loaded in monitor mode beside the core ruleset (13,747 rules), and 5,000 requests per second for 30 s after a 20 s warmup, on a 14-core i5-13600KF, the test passes:
 
 ```text
-responses:        200=29742 403=258
-attacks:          258 sent, 258 blocked as expected (403)
+responses:        200=148562 403=1438
+attacks:          1438 sent, 1438 blocked as expected (403)
 other non-2xx:    0
-p50: direct 0.182 ms, via Aegis 0.863 ms, added 0.681 ms
-p99: direct 0.759 ms, via Aegis 10.295 ms, added 9.536 ms
+p50: direct 0.080 ms, via Aegis 0.922 ms, added 0.842 ms
+p99: direct 0.178 ms, via Aegis 9.007 ms, added 8.829 ms
 PASS
 ```
 
-The margin at p99 is thin, and most of it is the prefilter scanning 64KB bodies. This is not yet the test `product.md` §8 defines: that needs the full ET Open file and 5,000 requests per second.
+**Run it at full clock speed.** That result needs the CPU at its rated frequency. Under the `powersave` governor, the default on many Linux desktops, the cores of the test host sat at 1.1 to 1.7 GHz under this load, because each is busy only part of the time. Screening then cost four times the CPU, about 1 POST in 700 ran out of inspection budget and was blocked, and the same run added 12.5 ms at p99. Check with `grep MHz /proc/cpuinfo` during a run, and set `sudo cpupower frequency-set -g performance` before measuring. The run above held the clocks up without root by running one `nice -n 19 yes > /dev/null` per core, which the scheduler starves whenever Aegis has work; that costs Aegis hyperthread capacity, so the figure is pessimistic.
+
+Most of the remaining cost is in 64 KB bodies: building their transformed views, scanning them with the prefilter, and running the regular expressions of the few dozen rules whose fast pattern is common in form text.
 
 ### Load tester flags
 
@@ -251,6 +253,7 @@ The margin at p99 is thin, and most of it is the prefilter scanning 64KB bodies.
 | `--new-connection-share F` | fraction of requests on a fresh connection, TLS handshake included, closed afterwards | 0.05 |
 | `--post-share F` | fraction of POST requests | 0.30 |
 | `--body-min S`, `--body-max S` | POST body size range | 1KB, 64KB |
+| `--body KIND` | `text`: benign form-encoded text, which makes rules with common fast patterns run their regexes, as real traffic does; `filler`: one repeated byte, which exercises only the prefilter | `text` |
 | `--attack-share F` | fraction of requests carrying an attack payload | 0.01 |
 | `--host-header NAME` | Host header | host and port of `--url` |
 | `--tls-trust FILE` | PEM CA bundle or server certificate to trust for https | the JVM trust store |
@@ -898,6 +901,7 @@ A request passes through the stages below in this order. The first stage that re
 | Framing and hygiene | 400 for ambiguous framing (below) and for a target that does not start with `/` or holds a byte outside printable ASCII; 405 for `CONNECT`; 501 for any request carrying an `Upgrade` header | `bad_request` | open, except 400 |
 | Client IP | never refuses; it chooses the address the next stages use | | |
 | Firewall | 403 for a deny-listed client, or for any client outside a non-empty allow list; 429 when the client's rate-limit bucket is empty | `firewall_denied`, `rate_limited` | open |
+| Screening queue | 503 when the inspection queue is full (more than 4,096 requests waiting); nothing after this row runs | `overloaded` | open |
 | Routing | 404 when no route matches the host and path | `no_route` | open |
 | WAF | 403 when the score reaches `block_threshold`, or when an inspection gap is set to block | `waf_blocked` | open |
 | Balancer | 503 when every backend of the route is ejected | `no_backend` | open |
@@ -944,7 +948,7 @@ Every line starts with `ts` (UTC, millisecond precision, `2026-11-16T09:30:00.12
 | `target` | the raw request target with query values redacted |
 | `route` | the matched route name, or `none` |
 | `status` | the status the client received, or the backend's; `0` if none was sent |
-| `decision` | `allowed`, `bad_request`, `firewall_denied`, `rate_limited`, `no_route`, `waf_blocked`, `no_backend`, `upstream_failed`, `upstream_timeout`, `internal_error`, `client_aborted` |
+| `decision` | `allowed`, `bad_request`, `firewall_denied`, `rate_limited`, `no_route`, `waf_blocked`, `no_backend`, `upstream_failed`, `upstream_timeout`, `internal_error`, `client_aborted`, `overloaded` |
 | `reason` | why Aegis refused: `deny_listed`, `not_allow_listed`, `rate limit`, `waf`, `every backend is ejected`, an upstream failure label, or the parse or framing message |
 | `waf_score` | sum of the scores of block-mode hits (present when the request reached the WAF; `waf_hits`, `inspection_gaps`, and `exemptions` then appear as empty lists when they are empty) |
 | `waf_hits` | list of `{sid, rev, msg, rule_set, mode, score}`; monitor-mode hits are listed with score 0 |
@@ -1073,7 +1077,7 @@ It logs one `rule_set_loaded` event per set (`active`, `not_applicable`, `unsupp
 
 A failure to load a certificate, or a bad `upstream_tls` file, is not a `StartupException`: the CLI does not catch it and the JVM prints a stack trace.
 
-**Shutdown.** On SIGTERM or SIGINT Aegis stops accepting connections, closes idle client connections, and marks every later response `Connection: close`. It waits up to `listener.drain_timeout` (default 30s) for requests in flight to finish, then writes a `shutdown` event with `requests_cut_off`, stops the worker threads (up to 5 more seconds), closes the admin listener and certificate watchers, flushes the log, and exits 0. Requests still running at the deadline are cut off.
+**Shutdown.** On SIGTERM or SIGINT Aegis stops accepting connections, closes idle client connections, and marks every later response `Connection: close`. It waits up to `listener.drain_timeout` (default 30s) for requests in flight to finish, then writes a `shutdown` event with `requests_cut_off`, lets queued screening finish (up to 5 seconds), stops the worker threads (up to 5 more seconds), closes the admin listener and certificate watchers, flushes the log, and exits 0. Requests still running at the deadline are cut off.
 
 ### Limits of this release
 

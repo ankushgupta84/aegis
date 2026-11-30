@@ -44,7 +44,7 @@
 
 **Decided:** own Java engine; import as-is; skip unsupported rules whole; default scoring table; monitor first; parity corpus.
 
-**Decided at implementation (reasons in HLD §5):** keyword allow-list for Suricata 7; own Aho-Corasick prefilter; RE2/J, with backtracking-only `pcre` unsupported; `aegis-core.rules` for ingress coverage; responses not inspected; stateful keywords unsupported.
+**Decided at implementation (reasons in HLD §5):** keyword allow-list for Suricata 7; own Aho-Corasick prefilter; own lazy DFA for regexes with RE2/J behind it, and backtracking-only `pcre` unsupported; screening on an inspection thread pool; `aegis-core.rules` for ingress coverage; responses not inspected; stateful keywords unsupported.
 
 **Open:**
 - The order in which to add keywords. Measured on ET Open for Suricata 7 (51,697 rules, November 2026): 13,564 active, 29,012 not applicable (DNS 13,988; TLS 9,854; raw TCP payload 4,151), 9,121 unsupported. The unsupported rules, by first cause: responses 3,293 (`to_client`, `from_server`); `http.header_names` 1,738; `bsize` 1,651; `urilen` 707; `flowbits` 536; `threshold` 354; `isdataat` 124. Three stateless keywords (`http.header_names`, `bsize`, `urilen`) would activate about 4,100 more rules and are the obvious next step.
