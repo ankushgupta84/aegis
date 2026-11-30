@@ -1,6 +1,7 @@
 package io.aegis.waf;
 
 import com.google.re2j.Matcher;
+import io.aegis.regex.LazyDfa.Answer;
 import java.nio.CharBuffer;
 import java.util.Arrays;
 import java.util.List;
@@ -109,14 +110,23 @@ final class RuleConfirmer {
         int view = step.viewId();
         String text = views.get(view);
         // A relative regex runs on the rest of the view, as Suricata runs it, so ^ anchors right
-        // after the previous match. CharBuffer.wrap is a view of the text, not a copy.
+        // after the previous match.
         int from = step.match().relative() ? previousEnd[view] : 0;
-        boolean found = false;
-        Matcher matcher = null;
-        if (from <= text.length()) {
-            matcher = step.pattern().matcher(from == 0 ? text : CharBuffer.wrap(text, from, text.length()));
-            found = matcher.find();
+        if (from > text.length()) {
+            return step.negated() && holdsFrom(steps, index + 1);
         }
+        Answer quick = step.dfa().map(dfa -> dfa.search(text, from)).orElse(Answer.UNKNOWN);
+        if (quick == Answer.NO_MATCH) {
+            return step.negated() && holdsFrom(steps, index + 1);
+        }
+        boolean needEnd = !step.negated() && laterStepIsRelative(steps, index, view);
+        if (quick == Answer.MATCH && !needEnd) {
+            return !step.negated() && holdsFrom(steps, index + 1);
+        }
+        // RE2/J: when the DFA could not answer, or to learn where the match ends.
+        // CharBuffer.wrap is a view of the text, not a copy.
+        Matcher matcher = step.pattern().matcher(from == 0 ? text : CharBuffer.wrap(text, from, text.length()));
+        boolean found = matcher.find();
         if (step.negated()) {
             return !found && holdsFrom(steps, index + 1);
         }
